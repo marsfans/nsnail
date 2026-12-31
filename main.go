@@ -40,6 +40,7 @@
 //	nsnali -tui 8.8.8.8                                         // 实时路由面板（类 mtr TUI）
 //	nsnali -netstat -netstat-html net.html 114.114.114.0/24     // 网段分布可视化
 //	nsnali -output json -t A www.baidu.com                      // 结构化输出（json/csv/jsonl）
+//	nsnali -version                                             // 显示版本号
 //	dig www.qq.com | nsnali                                       // nali 模式：给文本里的 IP 加注释
 //	nsnali 8.8.8.8 240e::1                                        // 参数是 IP 时直接查归属地
 package main
@@ -308,6 +309,10 @@ var mirrors = []string{
 //	go build -ldflags "-X main.selfMirror=https://files.example.com/nsnali/" .
 var selfMirror = ""
 
+// version 版本号，默认与最近一次发布一致；Release 构建通过
+// -ldflags "-X main.version=${VERSION}" 注入 tag 名。
+var version = "1.3.1"
+
 func mirrorList(flagVal string) []string {
 	m := flagVal
 	if m == "" {
@@ -573,6 +578,7 @@ func main() {
 	tuiCount := flag.Int("tui-count", 0, "面板轮数，0 表示持续")
 	netstatHTML := flag.String("netstat-html", "", "网段分布输出 HTML 文件（- 表示 stdout）")
 	outputFormat := flag.String("output", "text", "输出格式：text / json / csv / jsonl")
+	showVersion := flag.Bool("version", false, "显示版本号后退出")
 
 	// 配置文件优先于默认值，命令行显式参数优先于配置文件
 	cfgPath := configPathFromArgs(os.Args[1:])
@@ -586,6 +592,11 @@ func main() {
 		}
 	}
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("nsnali %s\n", version)
+		return
+	}
 
 	// 内置测速服务端无需 IP 库，直接启动
 	if *bwServer {

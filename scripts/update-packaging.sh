@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 发版后更新各分发渠道的版本号与 SHA256。
 # 用法: ./scripts/update-packaging.sh <version> <SHA256SUMS>
-#   version    不带 v 前缀，如 1.4.0
+#   version    不带 v 前缀，如 1.3.1
 #   SHA256SUMS Release 里的校验和文件（dist/SHA256SUMS）
 set -euo pipefail
 
@@ -51,7 +51,8 @@ p.write_text(s)
 p = root / "packaging/scoop/nsnali.json"
 s = p.read_text()
 s = re.sub(r'"version": "[^"]+"', f'"version": "{version}"', s)
-s = s.replace("v1.4.0", f"v{version}")
+s = re.sub(r'releases/download/v[^/]+/', f'releases/download/v{version}/', s)
+s = re.sub(r'nsnali-v[^/]+?-(windows-[^#"\s]+)', rf'nsnali-v{version}-\1', s)
 s = s.replace("REPLACE_WITH_WINDOWS_AMD64_SHA256", win_amd64)
 s = s.replace("REPLACE_WITH_WINDOWS_ARM64_SHA256", win_arm64)
 p.write_text(s)
