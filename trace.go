@@ -27,27 +27,28 @@ var tcfg traceConfig
 
 var traceData = []byte("nsnalitrace")
 
-// appendTrace 执行路由跟踪，把逐跳结果（含归属地）追加到 line 后返回。
-func appendTrace(line, ip string) string {
-	dst := net.ParseIP(ip)
-	if dst == nil || dst.To4() == nil {
-		return line + fmt.Sprintf("\n  Trace:\t仅支持 IPv4，跳过 %s", ip)
-	}
+// traceHop 表示路由跟踪中的一个跳。
+type traceHop struct {
+	TTL    int
+	IP     net.IP
+	RTTs   []string // 每次探测的延迟文本，未响应为 "*ms"
+	Reached bool    // 是否到达终点
+}
+
+// traceHops 执行路由跟踪，逐跳返回结果（供 trace 输出与 ASN 路径分析共用）。
+func traceHops(dst net.IP) ([]traceHop, error) {
 	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
 	if err != nil {
-		return line + fmt.Sprintf("\n  Trace:\t需要 root 或 CAP_NET_RAW 权限 (%v)", err)
+		return nil, fmt.Errorf("需要 root 或 CAP_NET_RAW 权限 (%v)", err)
 	}
 	defer conn.Close()
 
 	id := os.Getpid() & 0xffff
-	var b strings.Builder
-	b.WriteString(line)
-	fmt.Fprintf(&b, "\n  Trace to %s:", ip)
+	var hops []traceHop
 
 	for ttl := 1; ttl <= tcfg.maxHop; ttl++ {
 		if err := conn.IPv4PacketConn().SetTTL(ttl); err != nil {
-			b.WriteString(fmt.Sprintf("\n    设置 TTL=%d 失败: %v", ttl, err))
-			break
+			return hops, fmt.Errorf("设置 TTL=%d 失败: %v", ttl, err)
 		}
 		rtts := make([]string, 0, tcfg.probes)
 		var hopIP net.IP
@@ -61,13 +62,11 @@ func appendTrace(line, ip string) string {
 			}
 			wb, err := wm.Marshal(nil)
 			if err != nil {
-				b.WriteString(fmt.Sprintf("\n    构造探测包失败: %v", err))
-				return b.String()
+				return hops, fmt.Errorf("构造探测包失败: %v", err)
 			}
 			start := time.Now()
 			if _, err := conn.WriteTo(wb, &net.IPAddr{IP: dst}); err != nil {
-				b.WriteString(fmt.Sprintf("\n    发送探测包失败: %v", err))
-				return b.String()
+				return hops, fmt.Errorf("发送探测包失败: %v", err)
 			}
 			conn.SetReadDeadline(start.Add(tcfg.timeout))
 			rb := make([]byte, 1500)
@@ -105,14 +104,34 @@ func appendTrace(line, ip string) string {
 			}
 		}
 
-		if hopIP == nil {
-			fmt.Fprintf(&b, "\n    %2d  %s", ttl, strings.Join(rtts, "  "))
-			continue
-		}
-		fmt.Fprintf(&b, "\n    %2d  %-15s [%s]  %s", ttl, hopIP.String(), region(hopIP.String()), strings.Join(rtts, "  "))
+		hops = append(hops, traceHop{TTL: ttl, IP: hopIP, RTTs: rtts, Reached: reached})
 		if reached {
 			break
 		}
+	}
+	return hops, nil
+}
+
+// appendTrace 执行路由跟踪，把逐跳结果（含归属地）追加到 line 后返回。
+func appendTrace(line, ip string) string {
+	dst := net.ParseIP(ip)
+	if dst == nil || dst.To4() == nil {
+		return line + fmt.Sprintf("\n  Trace:\t仅支持 IPv4，跳过 %s", ip)
+	}
+	hops, err := traceHops(dst)
+	if err != nil {
+		return line + fmt.Sprintf("\n  Trace:\t%v", err)
+	}
+
+	var b strings.Builder
+	b.WriteString(line)
+	fmt.Fprintf(&b, "\n  Trace to %s:", ip)
+	for _, h := range hops {
+		if h.IP == nil {
+			fmt.Fprintf(&b, "\n    %2d  %s", h.TTL, strings.Join(h.RTTs, "  "))
+			continue
+		}
+		fmt.Fprintf(&b, "\n    %2d  %-15s [%s]  %s", h.TTL, h.IP.String(), region(h.IP.String()), strings.Join(h.RTTs, "  "))
 	}
 	return b.String()
 }

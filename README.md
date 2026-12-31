@@ -39,6 +39,10 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
     ./nsnali -whois -whois-full 8.8.8.8     # WHOIS 原始全文
     ./nsnali -cert www.baidu.com            # HTTPS 证书/有效期/TLS 版本
     ./nsnali -cert -cert-insecure 1.1.1.1   # 自签证书场景跳过校验
+    ./nsnali -http www.baidu.com             # HTTP/HTTPS 探测（状态码/耗时/TLS 握手）
+    ./nsnali -san -san-resolve www.baidu.com # 证书 SAN 反查关联域名
+    ./nsnali -dns-compare www.baidu.com      # 多 DNS 服务器对比
+    ./nsnali -asnpath 8.8.8.8                # ASN 路径分析（跨境/跨运营商）
     ./nsnali -scan -scan-ports 22,80,443 1.1.1.1       # 单 IP 端口扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.0/24   # CIDR 段扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.1-100  # IP 范围扫描
@@ -147,6 +151,54 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
 
 实测：`AS13335`（Cloudflare）展开网段→代表主机，逐个扫 443 并标注归属地正常。
 
+## 第一档增强功能
+
+### HTTP/HTTPS 探测（`-http`）
+
+补齐 L7 视角：能解析、能 ping 通，但页面打不开或返回 403 时，用它定位卡在哪一步。
+
+```bash
+./nsnali -http www.baidu.com        # 自动补全为 https://
+./nsnali -http http://example.com:8080/path
+```
+
+输出状态码、总耗时、TTFB、TLS 握手耗时、DNS 解析耗时、建连耗时、响应大小、Server 头，以及 CSP / HSTS / X-Frame-Options 等安全响应头和重定向链。
+
+参数：`-http-method`（默认 GET）、`-http-timeout`（默认 10s）、`-http-insecure`（跳过 TLS 校验）。
+
+### 证书 SAN 反查（`-san`）
+
+从目标站证书的 Subject Alternative Name 提取所有关联域名——一次输入挖出一批同证书覆盖的域名，是资产测绘的经典入口。
+
+```bash
+./nsnali -san www.baidu.com                 # 列出关联域名
+./nsnali -san -san-resolve www.baidu.com    # 并反查每个域名的解析结果
+```
+
+具体域名优先展示，通配符（`*.xxx.com`）标注其覆盖根域。参数：`-san-port`（默认 443）、`-san-limit`（默认 30）、`-san-resolve`。
+
+### 多 DNS 对比（`-dns-compare`）
+
+并发查询多个 DNS 服务器，对比返回结果的一致性与延迟，可用于排查 DNS 污染/劫持。
+
+```bash
+./nsnali -dns-compare www.baidu.com
+./nsnali -dns-compare -dns-compare-servers "223.5.5.5,8.8.8.8" www.baidu.com
+```
+
+输出每个服务器的延迟与解析结果、共识 IP、分歧 IP（括号内为返回该 IP 的服务器数）、最快服务器；无共识 IP 时给出投毒警告。
+
+### ASN 路径分析（`-asnpath`）
+
+把路由跟踪的每一跳关联到所属自治系统，统计运营商切换与国家切换次数，判断路径是否绕路或出境。
+
+```bash
+./nsnali -asnpath 8.8.8.8                    # 需 root/CAP_NET_RAW
+./nsnali -asnpath -asnpath-hop 30 8.8.8.8
+```
+
+输出逐跳的 AS 号与组织名，跨运营商的跳标记 `*`，并汇总途经地区、末端 AS。这是纯归属地做不到的——归属地说明"在哪"，ASN 路径说明"怎么过去的"。参数：`-asnpath-hop`（默认 20）。
+
 ## 发布
 **打 tag 即自动发布**：推送 `v*` 版本的 tag 会自动触发 Release，编译并发布到同名 Release，说明自动取上一个 tag 以来的提交。
 
@@ -176,6 +228,7 @@ Release 通过 GITHUB_TOKEN 调用 API 创建，无需额外配置。如需用 S
 可在仓库 Settings → Variables 设 `NSNALI_MIRROR`，编译时注入自建 IP 库镜像。
 
 ## 更新日志
+- v1.8.0：第一档增强——`-http` HTTP 探测、`-san` 证书 SAN 反查、`-dns-compare` 多 DNS 对比、`-asnpath` ASN 路径分析
 - v1.7.0：Release 扩展至 18 个构建目标（新增 Unix/BSD 与龙芯 loong64、RISC-V riscv64）
 - v1.6.0：集成第三档 `-scan` 端口扫描，支持单 IP / CIDR / IP 范围 / ASN 四种目标，并发扫描与归属地标注
 - v1.5.0：集成第二档网络工具——`-asn` / `-whois` / `-whois-full` / `-cert` / `-cert-port` / `-cert-insecure`

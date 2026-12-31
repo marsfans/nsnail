@@ -14,6 +14,10 @@
 //	nsnali -scan -scan-ports 22,80,443 1.1.1.1                     // 端口扫描（单 IP）
 //	nsnali -scan -scan-ports 80,443 192.168.1.0/24                 // CIDR 段扫描
 //	nsnali -scan AS15169                                          // ASN 扫描（AS→网段→代表主机）
+//	nsnali -http www.baidu.com                                    // HTTP/HTTPS 探测（状态码/耗时/TLS）
+//	nsnali -san -san-resolve www.baidu.com                        // 证书 SAN 反查关联域名
+//	nsnali -dns-compare www.baidu.com                             // 多 DNS 服务器对比
+//	nsnali -asnpath 8.8.8.8                                      // ASN 路径分析（跨境/跨运营商）
 //	dig www.qq.com | nsnali                                       // nali 模式：给文本里的 IP 加注释
 //	nsnali 8.8.8.8 240e::1                                        // 参数是 IP 时直接查归属地
 package main
@@ -99,8 +103,14 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 				if tcfg.enabled {
 					line = appendTrace(line, ip)
 				}
+				if apcfg.enabled {
+					line = appendASNPath(line, ip)
+				}
 				if tcpcfg.enabled {
 					line = appendTCPing(line, ip)
+				}
+				if hcfg.enabled {
+					line = appendHTTP(line, domain)
 				}
 			case *dns.AAAA:
 				ip := v.AAAA.String()
@@ -116,6 +126,9 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 				}
 				if tcfg.enabled {
 					line = appendTrace(line, ip)
+				}
+				if apcfg.enabled {
+					line = appendASNPath(line, ip)
 				}
 				if tcpcfg.enabled {
 					line = appendTCPing(line, ip)
@@ -135,6 +148,25 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 			}
 		}
 	}
+	// SAN 反查与多 DNS 对比针对域名本身，各执行一次
+	if sancfg.enabled {
+		fmt.Println(sanScan(domain))
+	}
+	if dcmp.enabled {
+		fmt.Println(dnsCompare(domain))
+	}
+}
+
+// splitAndTrim 按逗号分割并去除空白项。
+func splitAndTrim(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // nali 模式：在文本中每个合法 IP 后面追加归属地
@@ -350,6 +382,20 @@ func main() {
 	scanConcurrency := flag.Int("scan-concurrency", 100, "扫描并发数")
 	scanTimeout := flag.Duration("scan-timeout", 800*time.Millisecond, "扫描单连接超时")
 	scanMaxHosts := flag.Int("scan-max-hosts", 256, "CIDR/ASN 最多展开主机数")
+	doHTTP := flag.Bool("http", false, "HTTP/HTTPS 探测（状态码/耗时/TLS 握手/重定向）")
+	httpMethod := flag.String("http-method", "GET", "HTTP 探测方法")
+	httpTimeout := flag.Duration("http-timeout", 10*time.Second, "HTTP 探测超时")
+	httpInsecure := flag.Bool("http-insecure", false, "HTTP 探测跳过 TLS 校验")
+	doSAN := flag.Bool("san", false, "证书 SAN 反查（列出证书关联域名）")
+	sanPort := flag.Int("san-port", 443, "SAN 反查端口")
+	sanTimeout := flag.Duration("san-timeout", 3*time.Second, "SAN 反查超时")
+	sanLimit := flag.Int("san-limit", 30, "SAN 反查最多显示域名数")
+	sanResolve := flag.Bool("san-resolve", false, "SAN 反查时解析每个域名")
+	doDNSCompare := flag.Bool("dns-compare", false, "多 DNS 服务器对比（一致性与延迟）")
+	dnsCompareServers := flag.String("dns-compare-servers", "223.5.5.5,119.29.29.29,114.114.114.114,8.8.8.8,1.1.1.1", "参与对比的 DNS 服务器")
+	dnsCompareTimeout := flag.Duration("dns-compare-timeout", 3*time.Second, "单次 DNS 对比查询超时")
+	doASNPath := flag.Bool("asnpath", false, "ASN 路径分析（逐跳运营商/跨境分析）")
+	asnPathHop := flag.Int("asnpath-hop", 20, "ASN 路径分析最大跳数")
 	flag.Parse()
 
 	pcfg = pingConfig{enabled: *doPing, count: *pingCount, timeout: *pingTimeout}
@@ -361,6 +407,10 @@ func main() {
 	asnEnabled = *doASN
 	whoisEnabled = *doWHOIS
 	scfg = scanConfig{enabled: *doScan, ports: *scanPorts, concurrency: *scanConcurrency, timeout: *scanTimeout, maxHosts: *scanMaxHosts}
+	hcfg = httpProbeConfig{enabled: *doHTTP, method: *httpMethod, timeout: *httpTimeout, insecure: *httpInsecure}
+	sancfg = sanScanConfig{enabled: *doSAN, port: *sanPort, timeout: *sanTimeout, limit: *sanLimit, resolve: *sanResolve}
+	dcmp = dnsCompareConfig{enabled: *doDNSCompare, servers: splitAndTrim(*dnsCompareServers), timeout: *dnsCompareTimeout, qtype: dns.TypeA, repeat: 1, showWarn: true}
+	apcfg = asnPathConfig{enabled: *doASNPath, maxHop: *asnPathHop}
 
 	srcs := mirrorList(*mirror)
 	ensureDB(*v4db, "ip2region_v4.xdb", *update, srcs)
@@ -433,6 +483,29 @@ func main() {
 			fmt.Println()
 			continue
 		}
+		// 独立模式：仅启用一个功能时直接针对参数运行；
+		// 多个功能组合时走下面的 lookup 主流程，由各功能自行追加结果。
+		soloCount := 0
+		for _, e := range []bool{pcfg.enabled, tcfg.enabled, tcpcfg.enabled, certcfg.enabled,
+			hcfg.enabled, sancfg.enabled, dcmp.enabled, apcfg.enabled} {
+			if e {
+				soloCount++
+			}
+		}
+		if soloCount == 1 {
+			switch {
+			case hcfg.enabled: // HTTP/HTTPS 探测
+				fmt.Println(httpProbe(arg))
+			case sancfg.enabled: // 证书 SAN 反查
+				fmt.Println(sanScan(arg))
+			case dcmp.enabled: // 多 DNS 对比
+				fmt.Println(dnsCompare(arg))
+			case apcfg.enabled: // ASN 路径分析
+				fmt.Println(appendASNPath("", arg))
+			}
+			fmt.Println()
+			continue
+		}
 		if net.ParseIP(arg) != nil { // 参数本身是 IP，直接查归属地
 			line := fmt.Sprintf("%s\t[%s]", arg, region(arg))
 			if asnEnabled {
@@ -447,8 +520,14 @@ func main() {
 			if tcfg.enabled {
 				line = appendTrace(line, arg)
 			}
+			if apcfg.enabled {
+				line = appendASNPath(line, arg)
+			}
 			if tcpcfg.enabled {
 				line = appendTCPing(line, arg)
+			}
+			if hcfg.enabled {
+				line = appendHTTP(line, arg)
 			}
 			fmt.Println(line)
 			fmt.Println()
