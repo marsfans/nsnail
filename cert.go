@@ -24,7 +24,7 @@ var certcfg certConfig
 // certCheck 对 host:port 做 TLS 握手，返回证书摘要多行文本。
 func certCheck(host string) string {
 	addr := net.JoinHostPort(host, fmt.Sprintf("%d", certcfg.port))
-	dialer := &net.Dialer{Timeout: certcfg.timeout}
+	dialer := &net.Dialer{Timeout: certcfg.timeout, LocalAddr: localTCPAddr(nil)}
 	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
 		ServerName:         host,
 		InsecureSkipVerify: certcfg.insecure,

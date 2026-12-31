@@ -1,6 +1,6 @@
 # nsnali — nslookup + nali + ping + trace + mtr + tcping + ptr + asn + whois + cert + scan
 
-> 🚀 **新更新：集成第三档 `-scan` 端口扫描，支持单 IP / CIDR / IP 范围 / ASN 四种目标，并发 TCP connect，按主机聚合开放端口并标注归属地。**
+> 🚀 **v1.4 更新：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw` TCP/HTTP 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询。**
 > 🚀 **v1.1.0 更新：IP 库首次运行自动下载，jsDelivr CDN 加速，支持自建镜像，无需手动准备 xdb。**
 
 ## 构建
@@ -47,6 +47,15 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
     ./nsnali -fingerprint -fingerprint-ports 22,80,443 1.1.1.1  # 服务指纹识别
     ./nsnali -mtu 223.5.5.5                 # 路径 MTU 探测
     ./nsnali -trace6 www.baidu.com          # IPv6 路由跟踪
+    ./nsnali -udp -udp-port 53 223.5.5.5    # UDP 往返探测（DNS/NTP/SNMP/自定义载荷）
+    ./nsnali -quic 1.1.1.1                  # QUIC/HTTP3（UDP/443）探测
+    ./nsnali -paris 8.8.8.8                 # 多路径路由跟踪（ECMP，需 root）
+    ./nsnali -bw www.baidu.com              # TCP/HTTP 吞吐测速（单流+多流）
+    ./nsnali -bw-server -bw-listen 0.0.0.0:8080  # 启动内置测速服务端
+    ./nsnali -doh -dot -dnssec github.com   # 加密 DNS 与 DNSSEC 验证
+    ./nsnali -route 223.5.5.5               # 本机路由表/出口网卡/源 IP
+    ./nsnali -iface eth0 -ping 223.5.5.5    # 绑定出口网卡探测
+    ./nsnali -rdap github.com               # RDAP 注册信息（WHOIS 替代）
     ./nsnali -t A -output json www.baidu.com  # 结构化输出（json/csv）
     ./nsnali -scan -scan-ports 22,80,443 1.1.1.1       # 单 IP 端口扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.0/24   # CIDR 段扫描
@@ -256,6 +265,98 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
 
 JSON 为数组（每条记录一个对象），字段包含 domain / type / value / region / asn / ptr / ping / tcping / services / http / mtu 等；CSV 带固定表头，可直接导入 Excel 或数据库。
 
+## v1.4 增强：协议盲区与出口控制
+
+### UDP 探测（`-udp`）
+
+ICMP 和 TCP 都覆盖不了 UDP；DNS、NTP、SNMP、QUIC、游戏服丢包时只能靠它。按端口自动构造协议请求并校验响应：
+
+- **53**：发 DNS 查询，解析 Rcode 与答案数
+- **123**：发 NTPv4 客户端请求，解析 mode / stratum 并估算本机时钟偏移
+- **161**：发 SNMPv2c get-request（sysDescr.0）
+- **其他端口**：默认发送探测串，或用 `-udp-payload` 指定十六进制载荷
+
+```bash
+./nsnali -udp -udp-port 53 -udp-count 3 223.5.5.5
+./nsnali -udp -udp-port 123 ntp.aliyun.com
+```
+
+对 connected UDP socket，收到 ICMP Port Unreachable 时会明确输出"端口关闭"；超时则标注"无响应"——UDP 无连接，无响应可能是丢包或防火墙静默丢弃，不等于端口关闭。参数：`-udp-port`、`-udp-count`、`-udp-timeout`、`-udp-payload`。
+
+### QUIC/HTTP3 探测（`-quic`）
+
+纯标准库按 RFC 9000/9001 构造真实的 QUIC v1 Initial 包：HKDF 从 DCID 派生 client initial secret / key / iv / hp，手写 TLS 1.3 ClientHello（含 X25519 key_share、SNI、ALPN `h3`），AES-128-GCM 加密并用 AES-ECB 做首部保护，填充到 1200 字节后发往 UDP/443，按响应类型判定：
+
+- `Retry`：服务端确认支持 QUIC 并要求重试
+- `Initial` / `Handshake`：服务端已接受并回应
+- `Version Negotiation`：服务端不支持 v1，但 QUIC 栈存在
+- 无响应：UDP/443 被丢弃或不支持 QUIC
+
+密钥派生用 RFC 9001 Appendix A.1 官方向量做了单元测试校验。参数：`-quic-port`（默认 443）、`-quic-timeout`（默认 3s）。
+
+### 多路径路由跟踪（`-paris`）
+
+传统 traceroute 固定 ICMP ID/Seq，在 ECMP 负载分担网络里只能看到一条路径。Paris Traceroute 固定 TTL、变化 ICMP ID（即变化五元组哈希输入），每跳发多条流，收集所有不同的应答节点：
+
+```bash
+sudo ./nsnali -paris -paris-flows 4 -paris-hop 20 8.8.8.8
+```
+
+输出每跳的多个节点（带归属地与各自 RTT），并汇总"不同应答节点数"和"存在多路径/负载分担的跳数"。参数：`-paris-flows`、`-paris-hop`、`-paris-timeout`，需 root 或 CAP_NET_RAW。
+
+### 吞吐测速（`-bw` / `-bw-server`）
+
+定位"延迟低但传输慢"的单流限速与带宽瓶颈。先测单流，再做多流并发聚合，给出 Mbps / MB/s 与聚合倍率。兼容三种服务端：
+
+1. **nsnali 内置端点**：`nsnali -bw-server` 启动，提供 `/__nsnali/down?bytes=N` 与 `/__nsnali/up`
+2. **Cloudflare 公共端点**：自动尝试 `/__down?bytes=N` 与 `/__up`
+3. **任意普通 HTTP/HTTPS 服务**：读取响应体前 N 字节，响应体过小时给出提示
+
+```bash
+./nsnali -bw www.baidu.com
+./nsnali -bw -bw-bytes 16777216 -bw-streams 4 -bw-upload 127.0.0.1:8080
+./nsnali -bw-server -bw-listen 0.0.0.0:8080   # 在内网机器上启动服务端
+```
+
+参数：`-bw-bytes`（默认 8MB）、`-bw-streams`（默认 4）、`-bw-timeout`、`-bw-port`、`-bw-upload`（仅对内置/Cloudflare 端点生效，避免向无关服务写入数据）、`-bw-server`、`-bw-listen`。
+
+### 加密 DNS 与 DNSSEC（`-doh` / `-dot` / `-dnssec`）
+
+与 `-dns-compare` 互补，用于区分 CDN 轮询与 DNS 污染/劫持：
+
+```bash
+./nsnali -doh -dot -dnssec github.com
+./nsnali -doh -doh-url https://dns.google/dns-query github.com
+```
+
+- `-doh`：RFC 8484（`application/dns-message` POST），默认 `https://dns.alidns.com/dns-query`
+- `-dot`：RFC 7858 TCP-TLS，默认 `dns.alidns.com:853`
+- `-dnssec`：带 DO 位查询，检查 AD 标志与 RRSIG 签名算法/签名者/到期时间，给出"已通过 DNSSEC 验证 / 收到签名但未验证 / 未签名"结论
+
+参数：`-doh-url`、`-dot-server`、`-secure-dns-timeout`（默认 3s）。
+
+### 本机路由与出口绑定（`-route` / `-iface`）
+
+```bash
+./nsnali -route 223.5.5.5            # 出口网卡、MAC、源 IP、匹配路由、下一跳归属地
+./nsnali -iface eth0 -ping 223.5.5.5 # 强制从 eth0 探测
+./nsnali -iface 10.0.0.5 -trace 8.8.8.8
+```
+
+- `-route`：Linux 直接解析 `/proc/net/route` 做最长前缀匹配，并读取 `/sys/class/net/<iface>/address` 获取 MAC；其他系统回退到 `netstat -rn` / `route print` / `ip route get`。同时通过 UDP connect 获取内核选定的源 IP 并标注归属地。
+- `-iface`：接受网卡名或 IPv4 地址，统一作用于 DNS 查询、tcping、HTTP、证书、WHOIS、扫描、指纹、UDP/QUIC、吞吐测速、DoH/DoT、RDAP 以及 raw ICMP 的 trace/mtr/paris。多线 BGP 主机上可分别测试各线路质量。
+
+### RDAP 注册信息（`-rdap`）
+
+RDAP 是 WHOIS 的现代 JSON 替代（RFC 7483/7484），部分新 gTLD 已不再提供 WHOIS：
+
+```bash
+./nsnali -rdap github.com
+./nsnali -rdap 8.8.8.8
+```
+
+先查 IANA 引导文件（`dns.json` / `ipv4.json` / `ipv6.json`，缓存于 `~/.cache/nsnali`，7 天有效）定位权威服务器，再查询注册商、注册/到期/更新时间、域名状态、名称服务器；IP 查询返回网段、国家、Handle 与事件。参数：`-rdap-server`（跳过引导）、`-rdap-timeout`（默认 5s）。
+
 ## 发布
 **打 tag 即自动发布**：推送 `v*` 版本的 tag 会自动触发 Release，编译并发布到同名 Release，说明自动取上一个 tag 以来的提交。
 
@@ -285,13 +386,8 @@ Release 通过 GITHUB_TOKEN 调用 API 创建，无需额外配置。如需用 S
 可在仓库 Settings → Variables 设 `NSNALI_MIRROR`，编译时注入自建 IP 库镜像。
 
 ## 更新日志
-- v1.9.0：第二档增强——`-netstat` 网段归属地分布统计、`-fingerprint` 服务指纹识别、`-mtu` 路径 MTU 探测、`-trace6` IPv6 路由跟踪、`-output json/csv` 结构化输出
-- v1.8.0：第一档增强——`-http` HTTP 探测、`-san` 证书 SAN 反查、`-dns-compare` 多 DNS 对比、`-asnpath` ASN 路径分析
-- v1.7.0：Release 扩展至 18 个构建目标（新增 Unix/BSD 与龙芯 loong64、RISC-V riscv64）
-- v1.6.0：集成第三档 `-scan` 端口扫描，支持单 IP / CIDR / IP 范围 / ASN 四种目标，并发扫描与归属地标注
-- v1.5.0：集成第二档网络工具——`-asn` / `-whois` / `-whois-full` / `-cert` / `-cert-port` / `-cert-insecure`
-- v1.4.0：集成第一档网络工具——`-mtr` 持续路由探测、`-tcping` TCP 端口测速、`-ptr` 反向域名解析
-- v1.3.0：新增 `-trace` / `-trace-hop` / `-trace-timeout`，逐跳路由跟踪并标注归属地
-- v1.2.0：新增 `-ping` / `-ping-count` / `-ping-timeout`，双引擎 ICMP 探测（go-ping + 系统 ping 降级）
+- v1.4.0：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw`/`-bw-server` 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询；新增单元测试（含 RFC 9001 密钥派生向量）
+- v1.3.0：第二档增强（`-netstat` 网段分布、`-fingerprint` 服务指纹、`-mtu` 路径 MTU、`-trace6` IPv6 跟踪、`-output json/csv`）与第一档增强（`-http`、`-san`、`-dns-compare`、`-asnpath`）
+- v1.2.0：完整网络工具集（`-ping`/`-trace`/`-mtr`/`-tcping`/`-ptr`/`-asn`/`-whois`/`-cert`/`-scan`）、18 平台 Release 构建矩阵、推送 tag 自动发布
 - v1.1.0：IP 库自动下载（jsDelivr CDN 加速 + GitHub 回退）、自建镜像（-mirror / NSNALI_MIRROR / ldflags）、-update、-no-v6
 - v1.0.0：nslookup + nali，支持 A/AAAA/CNAME/MX/NS/TXT、截断转 TCP、nali 管道模式

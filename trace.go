@@ -37,7 +37,11 @@ type traceHop struct {
 
 // traceHops 执行路由跟踪，逐跳返回结果（供 trace 输出与 ASN 路径分析共用）。
 func traceHops(dst net.IP) ([]traceHop, error) {
-	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+	listen := "0.0.0.0"
+	if boundSrcIP != nil && boundSrcIP.To4() != nil {
+		listen = boundSrcIP.To4().String()
+	}
+	conn, err := icmp.ListenPacket("ip4:icmp", listen)
 	if err != nil {
 		return nil, fmt.Errorf("需要 root 或 CAP_NET_RAW 权限 (%v)", err)
 	}

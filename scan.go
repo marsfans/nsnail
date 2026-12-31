@@ -255,7 +255,7 @@ func runScan(target string) string {
 		for job := range jobs {
 			atomic.AddInt64(&scanned, 1)
 			addr := net.JoinHostPort(job.host, strconv.Itoa(job.port))
-			conn, err := net.DialTimeout("tcp", addr, scfg.timeout)
+			conn, err := dialTimeout("tcp", addr, scfg.timeout)
 			if err == nil {
 				conn.Close()
 				atomic.AddInt64(&opened, 1)

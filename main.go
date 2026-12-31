@@ -22,6 +22,14 @@
 //	nsnali -fingerprint -fingerprint-ports 22,80,443 1.1.1.1    // 服务指纹识别
 //	nsnali -mtu 223.5.5.5                                       // 路径 MTU 探测
 //	nsnali -trace6 www.baidu.com                                // IPv6 路由跟踪
+//	nsnali -udp -udp-port 53 223.5.5.5                          // UDP 连通性/延迟探测
+//	nsnali -quic 1.1.1.1                                        // QUIC/HTTP3 (UDP/443) 探测
+//	nsnali -paris 8.8.8.8                                       // 多路径路由跟踪（ECMP）
+//	nsnali -bw www.baidu.com                                    // TCP/HTTP 吞吐测速（单流+多流）
+//	nsnali -doh -dot -dnssec github.com                         // 加密 DNS 与 DNSSEC 验证
+//	nsnali -route 223.5.5.5                                     // 本机路由表/出口网卡
+//	nsnali -iface eth0 -ping 223.5.5.5                          // 绑定出口网卡探测
+//	nsnali -rdap github.com                                     // RDAP 注册信息（WHOIS 替代）
 //	nsnali -output json -t A www.baidu.com                      // 结构化输出（json/csv）
 //	dig www.qq.com | nsnali                                       // nali 模式：给文本里的 IP 加注释
 //	nsnali 8.8.8.8 240e::1                                        // 参数是 IP 时直接查归属地
@@ -65,6 +73,25 @@ func region(ip string) string {
 		return "未知"
 	}
 	return strings.Join(parts, " ")
+}
+
+// appendDiagnostics 把 UDP / QUIC / 多路径 / 吞吐测速结果追加到 line 后返回。
+func appendDiagnostics(line, ip string) (string, *bwInfo) {
+	if ucfg.enabled {
+		line += "\n" + udpProbe(ip)
+	}
+	if qcfg.enabled {
+		line += "\n" + quicProbe(ip)
+	}
+	if parcfg.enabled {
+		line = appendParis(line, ip)
+	}
+	if bwcfg.enabled {
+		out, bi := bwProbe(ip)
+		line += "\n" + out
+		return line, bi
+	}
+	return line, nil
 }
 
 func lookup(c *dns.Client, domain, server string, types []uint16) {
@@ -156,6 +183,9 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 						rec.MTU = &mtuInfo{MTU: res.Final, Payload: res.Payload}
 					}
 				}
+				var bwResult *bwInfo
+				line, bwResult = appendDiagnostics(line, ip)
+				rec.BW = bwResult
 			case *dns.AAAA:
 				ip := v.AAAA.String()
 				line = fmt.Sprintf("Address: %s\t[%s]", ip, region(ip))
@@ -209,12 +239,15 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 			}
 		}
 	}
-	// SAN 反查与多 DNS 对比针对域名本身，各执行一次
+	// SAN 反查、多 DNS 对比、加密 DNS/DNSSEC 针对域名本身，各执行一次
 	if sancfg.enabled {
 		fmt.Println(sanScan(domain))
 	}
 	if dcmp.enabled {
 		fmt.Println(dnsCompare(domain))
+	}
+	if sdnscfg.doh || sdnscfg.dot || sdnscfg.dnssec {
+		fmt.Println(secureDNSProbe(domain))
 	}
 }
 
@@ -468,8 +501,56 @@ func main() {
 	mtuMax := flag.Int("mtu-max", 1472, "MTU 探测最大负载")
 	mtuTimeout := flag.Duration("mtu-timeout", 2*time.Second, "MTU 探测单次超时")
 	doTrace6 := flag.Bool("trace6", false, "IPv6 路由跟踪")
+	doUDP := flag.Bool("udp", false, "UDP 往返探测（DNS/NTP/自定义载荷，统计丢包与延迟）")
+	udpPort := flag.Int("udp-port", 53, "UDP 目标端口")
+	udpCount := flag.Int("udp-count", 3, "UDP 探测次数")
+	udpTimeout := flag.Duration("udp-timeout", 2*time.Second, "UDP 单次等待响应超时")
+	udpPayload := flag.String("udp-payload", "", "UDP 自定义载荷（十六进制字符串）")
+	doQUIC := flag.Bool("quic", false, "QUIC/HTTP3 探测（构造 QUIC v1 Initial 包）")
+	quicPort := flag.Int("quic-port", 443, "QUIC 目标 UDP 端口")
+	quicTimeout := flag.Duration("quic-timeout", 3*time.Second, "QUIC 响应等待超时")
+	doParis := flag.Bool("paris", false, "多路径路由跟踪（Paris Traceroute，暴露 ECMP 路径，需 root）")
+	parisFlows := flag.Int("paris-flows", 4, "多路径跟踪每跳的探测流数")
+	parisHop := flag.Int("paris-hop", 20, "多路径跟踪最大跳数")
+	parisTimeout := flag.Duration("paris-timeout", 800*time.Millisecond, "多路径跟踪每流超时")
+	doBW := flag.Bool("bw", false, "TCP/HTTP 吞吐测速（单流 + 多流聚合）")
+	bwBytes := flag.Int64("bw-bytes", 8<<20, "测速下载总字节数")
+	bwStreams := flag.Int("bw-streams", 4, "测速并发流数")
+	bwTimeout := flag.Duration("bw-timeout", 10*time.Second, "测速单流超时")
+	bwPort := flag.Int("bw-port", 0, "测速目标端口（0=自动选 80/443）")
+	bwUpload := flag.Bool("bw-upload", false, "测速时同时测上传（仅内置/Cloudflare 端点）")
+	bwServer := flag.Bool("bw-server", false, "启动内置测速服务端")
+	bwListen := flag.String("bw-listen", "0.0.0.0:8080", "内置测速服务端监听地址")
+	doDoH := flag.Bool("doh", false, "DNS over HTTPS 查询")
+	dohURL := flag.String("doh-url", "https://dns.alidns.com/dns-query", "DoH 端点 URL")
+	doDoT := flag.Bool("dot", false, "DNS over TLS 查询（853 端口）")
+	dotServer := flag.String("dot-server", "dns.alidns.com:853", "DoT 服务器")
+	doDNSSEC := flag.Bool("dnssec", false, "DNSSEC 签名与 AD 验证状态检查")
+	secureDNSTimeout := flag.Duration("secure-dns-timeout", 3*time.Second, "DoH/DoT/DNSSEC 查询超时")
+	doRoute := flag.Bool("route", false, "查看本机到目标的出口网卡、源 IP 与网关")
+	iface := flag.String("iface", "", "绑定出口网卡名或源 IP（影响 DNS/TCP/UDP/raw ICMP 探测）")
+	doRDAP := flag.Bool("rdap", false, "RDAP 查询（WHOIS 的 JSON 替代，支持域名和 IP）")
+	rdapServer := flag.String("rdap-server", "", "直接指定 RDAP 服务器基础 URL（跳过 IANA 引导）")
+	rdapTimeout := flag.Duration("rdap-timeout", 5*time.Second, "RDAP 查询超时")
 	outputFormat := flag.String("output", "text", "输出格式：text / json / csv")
 	flag.Parse()
+
+	// 内置测速服务端无需 IP 库，直接启动
+	if *bwServer {
+		bwcfg = bwConfig{server: true, listen: *bwListen}
+		runBWServer()
+		return
+	}
+	// 解析出口绑定网卡 / IP
+	if *iface != "" {
+		ip, err := ifaceSourceIP(*iface)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "-iface 参数错误:", err)
+			os.Exit(1)
+		}
+		boundSrcIP = ip
+		fmt.Fprintf(os.Stderr, "出口绑定: %s (%s)\n", *iface, ip)
+	}
 
 	pcfg = pingConfig{enabled: *doPing, count: *pingCount, timeout: *pingTimeout}
 	tcfg = traceConfig{enabled: *doTrace, maxHop: *traceHop, probes: 2, timeout: *traceTimeout}
@@ -488,6 +569,13 @@ func main() {
 	fpcfg = fingerprintConfig{enabled: *doFingerprint, timeout: *fpTimeout, ports: *fpPorts}
 	mtucfg = mtuConfig{enabled: *doMTU, minSize: *mtuMin, maxSize: *mtuMax, timeout: *mtuTimeout}
 	trace6Enabled = *doTrace6
+	ucfg = udpConfig{enabled: *doUDP, port: *udpPort, count: *udpCount, timeout: *udpTimeout, payload: *udpPayload}
+	qcfg = quicConfig{enabled: *doQUIC, port: *quicPort, timeout: *quicTimeout}
+	parcfg = parisConfig{enabled: *doParis, flows: *parisFlows, maxHop: *parisHop, timeout: *parisTimeout}
+	bwcfg = bwConfig{enabled: *doBW, bytes: *bwBytes, streams: *bwStreams, timeout: *bwTimeout, port: *bwPort, upload: *bwUpload}
+	sdnscfg = secureDNSConfig{doh: *doDoH, dohURL: *dohURL, dot: *doDoT, dotSrv: *dotServer,
+		dnssec: *doDNSSEC, qtype: dns.TypeA, timeout: *secureDNSTimeout}
+	rdapcfg = rdapConfig{enabled: *doRDAP, server: *rdapServer, timeout: *rdapTimeout}
 	ocfg = outputConfig{format: strings.ToLower(strings.TrimSpace(*outputFormat))}
 
 	srcs := mirrorList(*mirror)
@@ -521,6 +609,9 @@ func main() {
 	fmt.Printf("Server:\t%s\t[%s]\n\n", srv, region(host))
 
 	c := &dns.Client{Timeout: *timeout}
+	if boundSrcIP != nil {
+		c.Dialer = &net.Dialer{Timeout: *timeout, LocalAddr: localUDPAddr(nil)}
+	}
 	dnsClient, dnsServer = c, srv
 	types := parseTypes(*qtypes)
 	for _, arg := range flag.Args() {
@@ -555,11 +646,25 @@ func main() {
 			fmt.Println()
 			continue
 		}
+		// route 独立模式（本机路由表/出口网卡）
+		if *doRoute {
+			fmt.Println(routeProbe(arg))
+			fmt.Println()
+			continue
+		}
+		// rdap 独立模式（WHOIS 的 JSON 替代）
+		if rdapcfg.enabled {
+			fmt.Println(rdapProbe(arg))
+			fmt.Println()
+			continue
+		}
 		// 独立模式：仅启用一个功能时直接针对参数运行；
 		// 多个功能组合时走下面的 lookup 主流程，由各功能自行追加结果。
+		secureEnabled := sdnscfg.doh || sdnscfg.dot || sdnscfg.dnssec
 		soloCount := 0
 		for _, e := range []bool{pcfg.enabled, tcfg.enabled, tcpcfg.enabled, certcfg.enabled,
-			hcfg.enabled, sancfg.enabled, dcmp.enabled, apcfg.enabled, fpcfg.enabled, whoisEnabled} {
+			hcfg.enabled, sancfg.enabled, dcmp.enabled, apcfg.enabled, fpcfg.enabled, whoisEnabled,
+			ucfg.enabled, qcfg.enabled, parcfg.enabled, bwcfg.enabled, secureEnabled} {
 			if e {
 				soloCount++
 			}
@@ -615,6 +720,23 @@ func main() {
 						})
 					}
 				}
+			case ucfg.enabled: // UDP 探测
+				fmt.Println(udpProbe(arg))
+				rec.Type = "UDP"
+			case qcfg.enabled: // QUIC 探测
+				fmt.Println(quicProbe(arg))
+				rec.Type = "QUIC"
+			case parcfg.enabled: // 多路径路由跟踪
+				fmt.Println(appendParis("", arg))
+				rec.Type = "IP"
+			case bwcfg.enabled: // 吞吐测速
+				out, bi := bwProbe(arg)
+				fmt.Println(out)
+				rec.Type = "BW"
+				rec.BW = bi
+			case secureEnabled: // DoH / DoT / DNSSEC
+				fmt.Println(secureDNSProbe(arg))
+				rec.Type = "DNS"
 			}
 			if ocfg.format == "json" || ocfg.format == "csv" {
 				addRecord(rec)
@@ -678,6 +800,8 @@ func main() {
 					rec.MTU = &mtuInfo{MTU: res.Final, Payload: res.Payload}
 				}
 			}
+			line, bi := appendDiagnostics(line, arg)
+			rec.BW = bi
 			fmt.Println(line)
 			if ocfg.format == "json" || ocfg.format == "csv" {
 				addRecord(rec)

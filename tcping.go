@@ -38,7 +38,7 @@ func appendTCPing(line, host string) string {
 	for i := 0; i < tcpcfg.count; i++ {
 		st.sent++
 		start := time.Now()
-		conn, err := net.DialTimeout("tcp", addr, tcpcfg.timeout)
+		conn, err := dialTimeout("tcp", addr, tcpcfg.timeout)
 		if err != nil {
 			fmt.Fprintf(&b, "\n    %d: 失败 (%v)", i+1, err)
 			continue

@@ -71,7 +71,8 @@ func httpProbe(rawURL string) string {
 			TLSClientConfig:   &tls.Config{InsecureSkipVerify: hcfg.insecure},
 			DisableKeepAlives: true,
 			DialContext: (&net.Dialer{
-				Timeout: hcfg.timeout,
+				Timeout:   hcfg.timeout,
+				LocalAddr: localTCPAddr(nil),
 			}).DialContext,
 		},
 	}

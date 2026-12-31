@@ -47,7 +47,11 @@ func runMTR(target string) {
 		fmt.Printf("mtr: 仅支持 IPv4 目标: %s\n", target)
 		return
 	}
-	conn, err := icmp.ListenPacket("ip4:icmp", "0.0.0.0")
+	listen := "0.0.0.0"
+	if boundSrcIP != nil && boundSrcIP.To4() != nil {
+		listen = boundSrcIP.To4().String()
+	}
+	conn, err := icmp.ListenPacket("ip4:icmp", listen)
 	if err != nil {
 		fmt.Printf("mtr: 需要 root 或 CAP_NET_RAW 权限 (%v)\n", err)
 		return

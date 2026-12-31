@@ -39,6 +39,7 @@ type resultRecord struct {
 	HTTP     *httpInfo         `json:"http,omitempty"`
 	Trace    []hopInfo         `json:"trace,omitempty"`
 	MTU      *mtuInfo          `json:"mtu,omitempty"`
+	BW       *bwInfo           `json:"bandwidth,omitempty"`
 	DNS      *dnsCompareInfo   `json:"dns_compare,omitempty"`
 	SAN      []string          `json:"san,omitempty"`
 	Extra    map[string]string `json:"extra,omitempty"`
@@ -115,6 +116,7 @@ var csvHeader = []string{
 	"domain", "type", "value", "region", "asn", "asn_name", "ptr",
 	"ping_avg_ms", "ping_loss_pct", "tcping_port", "tcping_loss_pct",
 	"open_ports", "services", "http_status", "http_total_ms", "mtu",
+	"bw_down_mbps", "bw_single_mbps", "bw_streams",
 }
 
 // writeJSON 以 JSON 数组输出全部记录。
@@ -138,7 +140,7 @@ func writeCSV() error {
 	for _, r := range results.Records {
 		row := []string{
 			r.Domain, r.Type, r.Value, r.Region, r.ASN, r.ASNName, r.PTR,
-			"", "", "", "", "", "", "", "",
+			"", "", "", "", "", "", "", "", "", "", "", "",
 		}
 		if r.Ping != nil {
 			row[7] = fmt.Sprintf("%.1f", r.Ping.AvgMs)
@@ -160,6 +162,11 @@ func writeCSV() error {
 		}
 		if r.MTU != nil {
 			row[15] = strconv.Itoa(r.MTU.MTU)
+		}
+		if r.BW != nil {
+			row[16] = fmt.Sprintf("%.2f", r.BW.DownMbps)
+			row[17] = fmt.Sprintf("%.2f", r.BW.SingleMbps)
+			row[18] = strconv.Itoa(r.BW.Streams)
 		}
 		if err := w.Write(row); err != nil {
 			return err

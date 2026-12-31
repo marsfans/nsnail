@@ -16,7 +16,7 @@ import (
 
 // whoisQuery 向单个 whois 服务器发查询并返回原始文本。
 func whoisQuery(server, query string, timeout time.Duration) (string, error) {
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(server, "43"), timeout)
+	conn, err := dialTimeout("tcp", net.JoinHostPort(server, "43"), timeout)
 	if err != nil {
 		return "", err
 	}

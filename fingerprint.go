@@ -61,7 +61,7 @@ type serviceMatch struct {
 // identifyService 连接目标端口并尝试识别服务。
 func identifyService(host string, port int) *serviceMatch {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
-	conn, err := net.DialTimeout("tcp", addr, fpcfg.timeout)
+	conn, err := dialTimeout("tcp", addr, fpcfg.timeout)
 	if err != nil {
 		return nil
 	}
@@ -77,7 +77,7 @@ func identifyService(host string, port int) *serviceMatch {
 		if rule.Probe != nil {
 			// 需要发探测包，重开一次连接
 			conn.Close()
-			conn, err = net.DialTimeout("tcp", addr, fpcfg.timeout)
+			conn, err = dialTimeout("tcp", addr, fpcfg.timeout)
 			if err != nil {
 				return nil
 			}
@@ -111,7 +111,7 @@ func identifyService(host string, port int) *serviceMatch {
 		// 规则不匹配时若已发过探测包，重开连接试下一条规则
 		if rule.Probe != nil {
 			conn.Close()
-			conn, err = net.DialTimeout("tcp", addr, fpcfg.timeout)
+			conn, err = dialTimeout("tcp", addr, fpcfg.timeout)
 			if err != nil {
 				return nil
 			}
