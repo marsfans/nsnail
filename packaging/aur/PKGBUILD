@@ -12,8 +12,8 @@ options=('!strip')
 
 source_x86_64=("${url}/releases/download/v${pkgver}/nsnali-v${pkgver}-linux-amd64")
 source_aarch64=("${url}/releases/download/v${pkgver}/nsnali-v${pkgver}-linux-arm64")
-sha256sums_x86_64=('REPLACE_WITH_LINUX_AMD64_SHA256')
-sha256sums_aarch64=('REPLACE_WITH_LINUX_ARM64_SHA256')
+sha256sums_x86_64=('8eb50d1cbed8b96fb5ddf97386061422eea5e5d76af0619b92f7462d0a5404a6')
+sha256sums_aarch64=('81062be3c719acc609b85602968b6e88d1c2ea6edf1af47b32b15109672aa6b0')
 
 package() {
   local _arch="amd64"

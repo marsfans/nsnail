@@ -6,11 +6,11 @@
   "architecture": {
     "64bit": {
       "url": "https://github.com/marsfans/nsnail/releases/download/v1.3.1/nsnali-v1.3.1-windows-amd64.exe#/nsnali.exe",
-      "hash": "REPLACE_WITH_WINDOWS_AMD64_SHA256"
+      "hash": "c84f667837cdb33f3683916f49e408a12c83b621635bbc94b5759dc03dca9475"
     },
     "arm64": {
       "url": "https://github.com/marsfans/nsnail/releases/download/v1.3.1/nsnali-v1.3.1-windows-arm64.exe#/nsnali.exe",
-      "hash": "REPLACE_WITH_WINDOWS_ARM64_SHA256"
+      "hash": "b24bf049e03c6fb2557d2e73da3ccde5c98cfa710085662f40726e60acc1d404"
     }
   },
   "bin": "nsnali.exe",
@@ -18,10 +18,10 @@
   "autoupdate": {
     "architecture": {
       "64bit": {
-        "url": "https://github.com/marsfans/nsnail/releases/download/v$version/nsnali-v$version-windows-amd64.exe#/nsnali.exe"
+        "url": "https://github.com/marsfans/nsnail/releases/download/v1.3.1/nsnali-v1.3.1-windows-amd64.exe#/nsnali.exe"
       },
       "arm64": {
-        "url": "https://github.com/marsfans/nsnail/releases/download/v$version/nsnali-v$version-windows-arm64.exe#/nsnali.exe"
+        "url": "https://github.com/marsfans/nsnail/releases/download/v1.3.1/nsnali-v1.3.1-windows-arm64.exe#/nsnali.exe"
       }
     }
   }
