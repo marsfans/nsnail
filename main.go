@@ -30,7 +30,16 @@
 //	nsnali -route 223.5.5.5                                     // 本机路由表/出口网卡
 //	nsnali -iface eth0 -ping 223.5.5.5                          // 绑定出口网卡探测
 //	nsnali -rdap github.com                                     // RDAP 注册信息（WHOIS 替代）
-//	nsnali -output json -t A www.baidu.com                      // 结构化输出（json/csv）
+//	nsnali -report -report-html -report-out report.html www.baidu.com // 一键体检报告（Markdown/HTML）
+//	nsnali -batch targets.txt -batch-concurrency 8              // 批量并发探测
+//	nsnali -watch -watch-interval 30s -watch-loss 20 223.5.5.5  // 定时巡检与阈值告警
+//	nsnali -config config.json -report www.baidu.com            // 从 JSON 配置文件读取参数
+//	nsnali -tlsfp www.baidu.com                                 // TLS 版本/套件/ALPN 能力矩阵
+//	nsnali -bgp 8.8.8.8                                         // BGP 路由与可见性（RIPEstat）
+//	nsnali -geocheck 8.8.8.8                                    // 多源归属地交叉校验
+//	nsnali -tui 8.8.8.8                                         // 实时路由面板（类 mtr TUI）
+//	nsnali -netstat -netstat-html net.html 114.114.114.0/24     // 网段分布可视化
+//	nsnali -output json -t A www.baidu.com                      // 结构化输出（json/csv/jsonl）
 //	dig www.qq.com | nsnali                                       // nali 模式：给文本里的 IP 加注释
 //	nsnali 8.8.8.8 240e::1                                        // 参数是 IP 时直接查归属地
 package main
@@ -234,7 +243,7 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 				seen[line] = true
 				fmt.Println(line)
 			}
-			if ocfg.format == "json" || ocfg.format == "csv" {
+			if structuredOutput() {
 				addRecord(rec)
 			}
 		}
@@ -532,7 +541,50 @@ func main() {
 	doRDAP := flag.Bool("rdap", false, "RDAP 查询（WHOIS 的 JSON 替代，支持域名和 IP）")
 	rdapServer := flag.String("rdap-server", "", "直接指定 RDAP 服务器基础 URL（跳过 IANA 引导）")
 	rdapTimeout := flag.Duration("rdap-timeout", 5*time.Second, "RDAP 查询超时")
-	outputFormat := flag.String("output", "text", "输出格式：text / json / csv")
+	configFile := flag.String("config", "", "JSON 配置文件路径（键名与参数名一致，命令行优先）")
+	batchFile := flag.String("batch", "", "批量目标文件（每行一个域名/IP，# 注释）")
+	batchConcurrency := flag.Int("batch-concurrency", 8, "批量探测并发数")
+	batchPing := flag.Bool("batch-ping", false, "批量探测时同时做 ICMP ping")
+	batchHTTP := flag.Bool("batch-http", false, "批量探测时同时做 HTTP 探测")
+	doWatch := flag.Bool("watch", false, "定时巡检模式（配合目标列表或 -batch 文件）")
+	watchInterval := flag.Duration("watch-interval", 30*time.Second, "巡检间隔")
+	watchCount := flag.Int("watch-count", 0, "巡检轮数，0 表示持续")
+	watchLoss := flag.Float64("watch-loss", 20, "丢包率告警阈值（%）")
+	watchLatency := flag.Float64("watch-latency", 200, "延迟告警阈值（ms）")
+	watchCertDays := flag.Int("watch-cert-days", 14, "证书剩余天数告警阈值")
+	doReport := flag.Bool("report", false, "生成一键体检报告（Markdown/HTML）")
+	reportHTML := flag.Bool("report-html", false, "体检报告输出 HTML")
+	reportOut := flag.String("report-out", "", "体检报告写入文件（默认输出到 stdout，- 表示 stdout）")
+	reportPing := flag.Bool("report-ping", true, "体检报告包含 ping")
+	reportHTTP := flag.Bool("report-http", true, "体检报告包含 HTTP/HTTPS 探测")
+	reportCert := flag.Bool("report-cert", true, "体检报告包含证书检查")
+	reportRoute := flag.Bool("report-route", true, "体检报告包含本机路由")
+	reportDNSSEC := flag.Bool("report-dnssec", false, "体检报告包含 DNSSEC 检查")
+	reportMTU := flag.Bool("report-mtu", false, "体检报告包含路径 MTU 探测")
+	doTLSFP := flag.Bool("tlsfp", false, "TLS 能力矩阵（版本/密码套件/ALPN/证书指纹）")
+	tlsfpPort := flag.Int("tlsfp-port", 443, "TLS 能力探测端口")
+	tlsfpTimeout := flag.Duration("tlsfp-timeout", 3*time.Second, "TLS 能力探测超时")
+	doBGP := flag.Bool("bgp", false, "BGP 路由与可见性查询（RIPEstat）")
+	bgpRoutes := flag.Bool("bgp-routes", false, "显示 BGP 路由条数与 AS_PATH 样例")
+	doGeoCheck := flag.Bool("geocheck", false, "多源 IP 归属地交叉校验（ip2region / ip-api / ipinfo）")
+	geocheckTimeout := flag.Duration("geocheck-timeout", 5*time.Second, "在线归属地查询超时")
+	doTUI := flag.Bool("tui", false, "实时路由面板（类 mtr，Ctrl+C 退出）")
+	tuiInterval := flag.Duration("tui-interval", 1*time.Second, "面板刷新间隔")
+	tuiCount := flag.Int("tui-count", 0, "面板轮数，0 表示持续")
+	netstatHTML := flag.String("netstat-html", "", "网段分布输出 HTML 文件（- 表示 stdout）")
+	outputFormat := flag.String("output", "text", "输出格式：text / json / csv / jsonl")
+
+	// 配置文件优先于默认值，命令行显式参数优先于配置文件
+	cfgPath := configPathFromArgs(os.Args[1:])
+	if cfgPath == "" && *configFile != "" {
+		cfgPath = *configFile
+	}
+	if cfgPath != "" {
+		if err := applyConfig(cfgPath, flag.CommandLine); err != nil {
+			fmt.Fprintln(os.Stderr, "加载配置文件失败:", err)
+			os.Exit(1)
+		}
+	}
 	flag.Parse()
 
 	// 内置测速服务端无需 IP 库，直接启动
@@ -576,7 +628,23 @@ func main() {
 	sdnscfg = secureDNSConfig{doh: *doDoH, dohURL: *dohURL, dot: *doDoT, dotSrv: *dotServer,
 		dnssec: *doDNSSEC, qtype: dns.TypeA, timeout: *secureDNSTimeout}
 	rdapcfg = rdapConfig{enabled: *doRDAP, server: *rdapServer, timeout: *rdapTimeout}
+	bcfg = batchConfig{file: *batchFile, concurrency: *batchConcurrency, ping: *batchPing, http: *batchHTTP}
+	wcfg = watchConfig{enabled: *doWatch, interval: *watchInterval, count: *watchCount,
+		lossThreshold: *watchLoss, latencyThreshold: *watchLatency, certDays: *watchCertDays}
+	repcfg = reportConfig{enabled: *doReport, html: *reportHTML, out: *reportOut,
+		ping: *reportPing, http: *reportHTTP, cert: *reportCert, route: *reportRoute,
+		dnssec: *reportDNSSEC, mtu: *reportMTU}
+	tlscfg = tlsfpConfig{enabled: *doTLSFP, port: *tlsfpPort, timeout: *tlsfpTimeout}
+	bgpcfg = bgpConfig{enabled: *doBGP, routes: *bgpRoutes, timeout: 10 * time.Second}
+	gccfg = geoCheckConfig{enabled: *doGeoCheck, timeout: *geocheckTimeout}
+	tuicfg = tuiConfig{enabled: *doTUI, interval: *tuiInterval, count: *tuiCount}
+	netstatHTMLPath = *netstatHTML
 	ocfg = outputConfig{format: strings.ToLower(strings.TrimSpace(*outputFormat))}
+	// jsonl：人类可读文本改道 stderr，stdout 只输出 JSON 行，便于管道消费
+	if ocfg.format == "jsonl" {
+		jsonlOut = os.Stdout
+		os.Stdout = os.Stderr
+	}
 
 	srcs := mirrorList(*mirror)
 	ensureDB(*v4db, "ip2region_v4.xdb", *update, srcs)
@@ -593,6 +661,43 @@ func main() {
 	loadIP2Region(*v4db, *v6db)
 	if ip2r != nil {
 		defer ip2r.Close()
+	}
+
+	// 批量探测与定时巡检（目标来自 -batch 文件与/或位置参数）
+	if bcfg.file != "" || wcfg.enabled {
+		// 提前初始化 DNS 客户端，resolveA 等函数依赖它
+		bootSrv := *server
+		if _, _, err := net.SplitHostPort(bootSrv); err != nil {
+			bootSrv = net.JoinHostPort(bootSrv, "53")
+		}
+		bootClient := &dns.Client{Timeout: *timeout}
+		if boundSrcIP != nil {
+			bootClient.Dialer = &net.Dialer{Timeout: *timeout, LocalAddr: localUDPAddr(nil)}
+		}
+		dnsClient, dnsServer = bootClient, bootSrv
+		var targets []string
+		if bcfg.file != "" {
+			ts, err := readTargets(bcfg.file)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "读取目标文件失败:", err)
+				os.Exit(1)
+			}
+			targets = append(targets, ts...)
+		}
+		targets = append(targets, flag.Args()...)
+		if wcfg.enabled {
+			runWatch(targets)
+			return
+		}
+		if len(targets) == 0 {
+			fmt.Fprintln(os.Stderr, "目标列表为空")
+			os.Exit(1)
+		}
+		if err := runBatchTargets(targets); err != nil {
+			fmt.Fprintln(os.Stderr, "批量探测失败:", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	if flag.NArg() == 0 {
@@ -615,6 +720,36 @@ func main() {
 	dnsClient, dnsServer = c, srv
 	types := parseTypes(*qtypes)
 	for _, arg := range flag.Args() {
+		// 一键体检报告（Markdown/HTML/JSON）
+		if repcfg.enabled {
+			if err := runReport(arg); err != nil {
+				fmt.Fprintln(os.Stderr, "生成报告失败:", err)
+			}
+			continue
+		}
+		// 实时路由面板
+		if tuicfg.enabled {
+			runTUI(arg)
+			continue
+		}
+		// TLS 能力矩阵
+		if tlscfg.enabled {
+			fmt.Println(tlsFingerprint(arg))
+			fmt.Println()
+			continue
+		}
+		// BGP 信息查询
+		if bgpcfg.enabled {
+			fmt.Println(bgpProbe(arg))
+			fmt.Println()
+			continue
+		}
+		// 多源归属地交叉校验
+		if gccfg.enabled {
+			fmt.Println(geoCheckProbe(arg))
+			fmt.Println()
+			continue
+		}
 		// mtr 是持续全屏模式，单独运行每个目标后跳过其它探测
 		if mcfg.enabled {
 			target := arg
@@ -634,10 +769,16 @@ func main() {
 			fmt.Println(runScan(arg))
 			continue
 		}
-		// netstat 独立模式（网段归属地分布统计）
-		if nscfg.enabled {
-			fmt.Println(netStat(arg))
-			fmt.Println()
+		// netstat 独立模式（网段归属地分布统计 / HTML 可视化）
+		if nscfg.enabled || netstatHTMLPath != "" {
+			if netstatHTMLPath != "" {
+				if err := writeNetStatHTML(arg, netstatHTMLPath); err != nil {
+					fmt.Fprintln(os.Stderr, "生成网段分布 HTML 失败:", err)
+				}
+			} else {
+				fmt.Println(netStat(arg))
+				fmt.Println()
+			}
 			continue
 		}
 		// mtu 独立模式（路径 MTU 探测）
@@ -738,7 +879,7 @@ func main() {
 				fmt.Println(secureDNSProbe(arg))
 				rec.Type = "DNS"
 			}
-			if ocfg.format == "json" || ocfg.format == "csv" {
+			if structuredOutput() {
 				addRecord(rec)
 			}
 			fmt.Println()
@@ -803,7 +944,7 @@ func main() {
 			line, bi := appendDiagnostics(line, arg)
 			rec.BW = bi
 			fmt.Println(line)
-			if ocfg.format == "json" || ocfg.format == "csv" {
+			if structuredOutput() {
 				addRecord(rec)
 			}
 			fmt.Println()

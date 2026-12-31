@@ -1,5 +1,6 @@
 # nsnali — nslookup + nali + ping + trace + mtr + tcping + ptr + asn + whois + cert + scan
 
+> 🚀 **v1.5 更新：第二档 + 第三档增强——`-report` 一键体检报告（Markdown/HTML）、`-batch`/`-watch` 批量与巡检告警、`-config`/`-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段分布可视化、单元测试与 golden 测试、Docker/Homebrew/Scoop/AUR 分发。**
 > 🚀 **v1.4 更新：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw` TCP/HTTP 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询。**
 > 🚀 **v1.1.0 更新：IP 库首次运行自动下载，jsDelivr CDN 加速，支持自建镜像，无需手动准备 xdb。**
 
@@ -56,7 +57,18 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
     ./nsnali -route 223.5.5.5               # 本机路由表/出口网卡/源 IP
     ./nsnali -iface eth0 -ping 223.5.5.5    # 绑定出口网卡探测
     ./nsnali -rdap github.com               # RDAP 注册信息（WHOIS 替代）
-    ./nsnali -t A -output json www.baidu.com  # 结构化输出（json/csv）
+    ./nsnali -report www.baidu.com          # 一键体检报告（Markdown）
+    ./nsnali -report -report-html -report-out report.html www.baidu.com
+    ./nsnali -batch targets.txt             # 批量并发探测
+    ./nsnali -watch -watch-interval 30s -batch targets.txt  # 定时巡检 + 阈值告警
+    ./nsnali -config config.json -report www.baidu.com      # 从 JSON 配置读参数
+    ./nsnali -tlsfp www.baidu.com           # TLS 版本/套件/ALPN 能力矩阵
+    ./nsnali -bgp 8.8.8.8                   # BGP 宣告/起源/可见性
+    ./nsnali -bgp-routes -bgp AS15169       # AS 概览 + 宣告前缀（或加 bgp-state 路由）
+    ./nsnali -geocheck 8.8.8.8              # 多源归属地交叉校验
+    ./nsnali -tui 8.8.8.8                   # 实时路由面板
+    ./nsnali -netstat-html net.html 114.114.114.0/24  # 网段分布 HTML 可视化
+    ./nsnali -t A -output json www.baidu.com  # 结构化输出（json/csv/jsonl）
     ./nsnali -scan -scan-ports 22,80,443 1.1.1.1       # 单 IP 端口扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.0/24   # CIDR 段扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.1-100  # IP 范围扫描
@@ -357,6 +369,136 @@ RDAP 是 WHOIS 的现代 JSON 替代（RFC 7483/7484），部分新 gTLD 已不�
 
 先查 IANA 引导文件（`dns.json` / `ipv4.json` / `ipv6.json`，缓存于 `~/.cache/nsnali`，7 天有效）定位权威服务器，再查询注册商、注册/到期/更新时间、域名状态、名称服务器；IP 查询返回网段、国家、Handle 与事件。参数：`-rdap-server`（跳过引导）、`-rdap-timeout`（默认 5s）。
 
+## v1.5 增强：工具链与差异化能力
+
+### 一键体检报告（`-report`）
+
+把 DNS、归属地、ASN、PTR、ping、tcping/443、HTTP/HTTPS、证书、路由、DNSSEC、MTU 串成一份报告，自动生成结论，适合直接贴工单或存档。
+
+```bash
+./nsnali -report www.baidu.com                          # Markdown 输出到终端
+./nsnali -report -report-html -report-out report.html www.baidu.com
+./nsnali -report -report-dnssec -report-mtu www.baidu.com
+./nsnali -report -output json www.baidu.com             # 结构化 JSON
+```
+
+- 结论规则：无解析记录、证书已过期/30 天内到期、HTTP ≥400、ICMP 丢包、TCP/443 不可达（IPv6 不可达会提示可能无 IPv6 出口）。
+- 参数：`-report-html`、`-report-out`（默认 stdout）、`-report-ping`（默认开）、`-report-http`（默认开）、`-report-cert`（默认开）、`-report-route`（默认开）、`-report-dnssec`、`-report-mtu`。
+
+### 批量探测（`-batch`）与定时巡检（`-watch`）
+
+```bash
+# targets.txt 每行一个域名/IP，# 开头为注释
+./nsnali -batch targets.txt                             # 文本汇总表
+./nsnali -batch targets.txt -batch-ping -batch-http -output json
+./nsnali -watch -watch-interval 30s -batch targets.txt  # 持续巡检，Ctrl+C 退出
+./nsnali -watch -watch-count 3 -watch-loss 20 -watch-latency 200 -watch-cert-days 14 223.5.5.5
+```
+
+- 批量探测默认做 DNS + TCP(`-tcping-port`) + 证书(443)，`-batch-ping` / `-batch-http` 可追加；并发数 `-batch-concurrency`（默认 8）。
+- 巡检强制采集延迟/丢包，按 `-watch-loss`（默认 20%）、`-watch-latency`（默认 200ms）、`-watch-cert-days`（默认 14 天）告警，输出 `[ALERT]` 行；`-output jsonl` 时每轮输出 JSON 行，便于接入日志/监控。
+- 状态分级：`OK` / `WARN`（丢包、HTTP≥400、证书<30 天、TCP 不通）/ `FAIL`（解析失败、全丢包、不可达、证书过期）。
+
+### 配置文件（`-config`）与流式输出（`-output jsonl`）
+
+```json
+{
+  "server": "223.5.5.5",
+  "t": "A,MX",
+  "ping": true,
+  "ping-count": 5,
+  "report": true,
+  "report-html": true
+}
+```
+
+```bash
+./nsnali -config config.json -report www.baidu.com   # 命令行参数仍优先于配置文件
+./nsnali -t A -output jsonl 223.5.5.5 8.8.8.8 2>/dev/null  # 每处理一条立即输出一行 JSON
+```
+
+- 配置键名与 flag 名完全一致，支持字符串、数字、布尔、字符串数组；未知键会告警并忽略。
+- `jsonl` 模式下人类可读文本自动改道 stderr，stdout 只保留 JSON 行，可直接 `| jq`。
+
+### TLS 能力矩阵（`-tlsfp`）
+
+类似 `sslyze` / `nmap ssl-enum-ciphers` 的核心能力，全部用标准库实现：
+
+```bash
+./nsnali -tlsfp www.baidu.com
+```
+
+输出 TLS 1.0~1.3 支持情况、ALPN 协商结果（h2 / http/1.1）、证书 SHA-256 指纹、公钥与签名算法、证书链级数、OCSP 装订状态，以及 TLS 1.2 常见密码套件逐个支持结果与 TLS 1.3 实际协商套件。参数：`-tlsfp-port`（默认 443）、`-tlsfp-timeout`（默认 3s）。
+
+### BGP 视角（`-bgp`）
+
+基于 RIPEstat 公共 API，展示"路由表怎么宣告"，与 `-asnpath`（"数据包怎么走"）互补：
+
+```bash
+./nsnali -bgp 8.8.8.8              # 前缀、宣告状态、相关 AS、起源 AS、IPv4/IPv6 可见性、更粗/更细前缀
+./nsnali -bgp AS15169              # AS 持有者、分配区间、宣告前缀列表（默认显示前 8 个）
+./nsnali -bgp-routes -bgp 8.8.8.8  # 追加 bgp-state 路由条数与 AS_PATH 样例
+```
+
+注意 Go flag 解析规则：`-bgp-routes` 需写在位置参数之前（如 `-bgp-routes -bgp AS15169`）。
+
+### 多源归属地交叉校验（`-geocheck`）
+
+把本地 ip2region 与 `ip-api.com`、`ipinfo.io` 对比，发现本地库过期或 Anycast 节点定位差异：
+
+```bash
+./nsnali -geocheck 8.8.8.8
+```
+
+输出三方结果（国家/省/市/运营商），以国家代码为基准给出一致性结论；在线源不可用时自动降级为仅本地结果。参数：`-geocheck-timeout`（默认 5s）。
+
+### 实时路由面板（`-tui`）
+
+纯标准库 ANSI 全屏刷新（不引入 TUI 框架，保证 18 平台可编译），复用 mtr 的探测与统计，按丢包率着色（绿 <10%，黄 ≥10%，红 ≥50%）：
+
+```bash
+sudo ./nsnali -tui -tui-interval 1s 8.8.8.8
+sudo ./nsnali -tui -tui-count 3 -mtr-hop 10 223.5.5.5
+```
+
+### 网段分布可视化（`-netstat-html`）
+
+```bash
+./nsnali -netstat-html net.html 114.114.114.0/24   # 生成单文件 HTML（内联 CSS 条形图）
+./nsnali -netstat-html - 114.114.114.0/24          # 输出到 stdout
+```
+
+页面含采样卡片（IP 数、未识别、省市/运营商/国家数）、国家/省市/运营商三段条形图与特征提示，无外部依赖。
+
+### 测试与分发
+
+- 单元测试：`go test ./...`（`diagnostics_test.go` 含 RFC 9001 密钥派生向量、QUIC Initial 包结构、路由最长前缀匹配、vCard 解析、echo ID/Seq 解析；`golden_test.go` 对报告/批量表格/网段统计/HTML 做 golden 对比，`UPDATE_GOLDEN=1 go test` 可更新）。
+- 分发文件：`Dockerfile`（多阶段静态构建）、`Formula/nsnali.rb`（Homebrew）、`packaging/scoop/nsnali.json`（Scoop）、`packaging/aur/PKGBUILD`（Arch AUR）。
+- 发版后执行 `./scripts/update-packaging.sh 1.4.0 dist/SHA256SUMS` 自动回填版本号与各平台 SHA256。
+
+## 安装
+
+```bash
+# 1. 预编译二进制：从 Releases 下载对应平台文件，chmod +x 即可
+# 2. 源码构建
+go build -trimpath -ldflags "-s -w" -o nsnali .
+
+# 3. Docker（需要 raw socket 时加 --cap-add=NET_RAW）
+docker build -t nsnali .
+docker run --rm --cap-add=NET_RAW nsnali -report example.com
+
+# 4. Homebrew（本地 formula）
+brew install --formula ./Formula/nsnali.rb
+
+# 5. Scoop（Windows）
+scoop install ./packaging/scoop/nsnali.json
+
+# 6. Arch Linux（AUR 模板）
+cd packaging/aur && makepkg -si
+```
+
+Linux 下普通用户使用 trace/mtr/paris/tui 需授权 raw socket：`sudo setcap cap_net_raw+ep ./nsnali`。
+
 ## 发布
 **打 tag 即自动发布**：推送 `v*` 版本的 tag 会自动触发 Release，编译并发布到同名 Release，说明自动取上一个 tag 以来的提交。
 
@@ -386,6 +528,7 @@ Release 通过 GITHUB_TOKEN 调用 API 创建，无需额外配置。如需用 S
 可在仓库 Settings → Variables 设 `NSNALI_MIRROR`，编译时注入自建 IP 库镜像。
 
 ## 更新日志
+- v1.5.0：第二档 + 第三档增强——`-report` 一键体检（Markdown/HTML/JSON）、`-batch`/`-watch` 批量与巡检告警、`-config` 配置与 `-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段可视化；golden 测试、Dockerfile/Homebrew/Scoop/AUR 分发与 `scripts/update-packaging.sh`
 - v1.4.0：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw`/`-bw-server` 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询；新增单元测试（含 RFC 9001 密钥派生向量）
 - v1.3.0：第二档增强（`-netstat` 网段分布、`-fingerprint` 服务指纹、`-mtu` 路径 MTU、`-trace6` IPv6 跟踪、`-output json/csv`）与第一档增强（`-http`、`-san`、`-dns-compare`、`-asnpath`）
 - v1.2.0：完整网络工具集（`-ping`/`-trace`/`-mtr`/`-tcping`/`-ptr`/`-asn`/`-whois`/`-cert`/`-scan`）、18 平台 Release 构建矩阵、推送 tag 自动发布

@@ -1,0 +1,48 @@
+# 网络体检报告: example.com
+
+- 生成时间: 2026-01-02 03:04:05
+- 目标: `example.com`
+
+## 结论
+
+- IPv6 地址 2606:2800:220:1:248:1893:25c8:1946 的 TCP/443 不可达（当前环境可能无 IPv6 出口）
+
+## DNS 解析
+
+- CNAME: cdn.example.net
+- A: 93.184.216.34
+- AAAA: 2606:2800:220:1:248:1893:25c8:1946
+
+## IP 明细
+
+| IP | 归属地 | ASN | PTR | Ping | TCP/443 | MTU |
+|---|---|---|---|---|---|---|
+| 93.184.216.34 | United States California Los Angeles Edgecast US | AS15133 EDGECAST | example.com | 12.3ms / 0% | 8.1ms | 1500 |
+| 2606:2800:220:1:248:1893:25c8:1946 | United States US | - | - | - | 不可达 | - |
+
+## HTTP/HTTPS
+
+- URL: https://example.com
+- 状态码: 200 成功
+- 总耗时: 45.6 ms（TTFB 40.1 ms，TLS 20.2 ms）
+- Server: ECS
+
+## HTTPS 证书
+
+- 主题: CN=example.com
+- 颁发者: CN=Example CA
+- 到期: 2026-06-01（剩余 150 天）
+
+## 本机路由
+
+```
+Route to 93.184.216.34 [United States US]:
+    出口网卡:  eth0
+```
+
+## DNSSEC
+
+```
+DNSSEC (223.5.5.5:53):	NOERROR  AD=true  DO=true  RRSIG=1
+```
+

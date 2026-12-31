@@ -25,14 +25,30 @@ type httpProbeConfig struct {
 
 var hcfg httpProbeConfig
 
-// httpProbe 对 URL 做一次 HTTP 探测，返回多行摘要。
-func httpProbe(rawURL string) string {
+// httpProbeResult 是 HTTP 探测的结构化结果，供文本渲染、报告与批量巡检复用。
+type httpProbeResult struct {
+	URL           string            `json:"url"`
+	Err           string            `json:"error,omitempty"`
+	StatusCode    int               `json:"status_code,omitempty"`
+	TotalMs       float64           `json:"total_ms"`
+	TTFBms        float64           `json:"ttfb_ms,omitempty"`
+	TLSMs         float64           `json:"tls_ms,omitempty"`
+	DNSMs         float64           `json:"dns_ms,omitempty"`
+	ConnMs        float64           `json:"conn_ms,omitempty"`
+	Size          int               `json:"size_bytes,omitempty"`
+	Server        string            `json:"server,omitempty"`
+	ContentType   string            `json:"content_type,omitempty"`
+	Location      string            `json:"location,omitempty"`
+	RedirectChain []string          `json:"redirect_chain,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	BodySnippet   string            `json:"body_snippet,omitempty"`
+}
+
+// probeHTTP 执行一次 HTTP 探测并返回结构化结果。
+func probeHTTP(rawURL string) *httpProbeResult {
 	url := normalizeHTTPURL(rawURL)
+	res := &httpProbeResult{URL: url, Headers: map[string]string{}}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "  HTTP:\t%s", url)
-
-	// 记录各阶段耗时
 	var (
 		dnsStart, dnsDone   time.Time
 		tlsStart, tlsDone   time.Time
@@ -60,7 +76,8 @@ func httpProbe(rawURL string) string {
 
 	req, err := http.NewRequest(hcfg.method, url, nil)
 	if err != nil {
-		return fmt.Sprintf("  HTTP:\t构造请求失败: %v", err)
+		res.Err = fmt.Sprintf("构造请求失败: %v", err)
+		return res
 	}
 	req.Header.Set("User-Agent", "nsnali/1.0 (+https://github.com/marsfans/nsnail)")
 	req = req.WithContext(httptrace.WithClientTrace(req.Context(), tr))
@@ -90,63 +107,31 @@ func httpProbe(rawURL string) string {
 	reqStart = time.Now()
 	resp, err := client.Do(req)
 	total := time.Since(reqStart)
+	res.TotalMs = ms(total)
+	res.RedirectChain = chain
 	if err != nil {
-		b.WriteString(fmt.Sprintf("\n    错误:       %v", err))
-		// 仍输出已知的阶段耗时，便于判断卡在哪一步
-		writePhaseTimes(&b, dnsStart, dnsDone, tlsStart, tlsDone, connTime, reqStart, firstByte, total)
-		return b.String()
+		res.Err = err.Error()
+		res.fillPhase(dnsStart, dnsDone, tlsStart, tlsDone, connTime, reqStart, firstByte)
+		return res
 	}
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-
-	fmt.Fprintf(&b, "\n    状态码:     %d %s", resp.StatusCode, statusText(resp.StatusCode))
-	fmt.Fprintf(&b, "\n    总耗时:     %.1f ms", float64(total.Microseconds())/1000)
-	if !firstByte.IsZero() {
-		ttfb := firstByte.Sub(reqStart)
-		fmt.Fprintf(&b, "\n    TTFB:       %.1f ms", float64(ttfb.Microseconds())/1000)
-	}
-	if !tlsStart.IsZero() && !tlsDone.IsZero() {
-		fmt.Fprintf(&b, "\n    TLS握手:    %.1f ms", float64(tlsDone.Sub(tlsStart).Microseconds())/1000)
-	}
-	if !dnsStart.IsZero() && !dnsDone.IsZero() {
-		fmt.Fprintf(&b, "\n    DNS解析:    %.1f ms", float64(dnsDone.Sub(dnsStart).Microseconds())/1000)
-	}
-	if !connTime.IsZero() {
-		fmt.Fprintf(&b, "\n    建立连接:   %.1f ms", float64(connTime.Sub(reqStart).Microseconds())/1000)
-	}
-	fmt.Fprintf(&b, "\n    响应大小:   %d 字节", len(body))
-	if sv := resp.Header.Get("Server"); sv != "" {
-		fmt.Fprintf(&b, "\n    Server:     %s", sv)
-	}
-	if ct := resp.Header.Get("Content-Type"); ct != "" {
-		fmt.Fprintf(&b, "\n    类型:       %s", ct)
-	}
-	if loc := resp.Header.Get("Location"); loc != "" && len(chain) == 0 {
-		fmt.Fprintf(&b, "\n    跳转到:     %s", loc)
-	}
-	if len(chain) > 0 {
-		fmt.Fprintf(&b, "\n    重定向(%d):  %s", len(chain), chain[len(chain)-1])
-	}
-	// 常见安全/服务头
+	res.fillPhase(dnsStart, dnsDone, tlsStart, tlsDone, connTime, reqStart, firstByte)
+	res.StatusCode = resp.StatusCode
+	res.Size = len(body)
+	res.Server = resp.Header.Get("Server")
+	res.ContentType = resp.Header.Get("Content-Type")
+	res.Location = resp.Header.Get("Location")
 	for _, h := range []struct{ k, label string }{
 		{"Strict-Transport-Security", "HSTS"},
 		{"Content-Security-Policy", "CSP"},
 		{"X-Frame-Options", "X-Frame"},
 		{"X-Content-Type-Options", "X-Content-Type"},
 		{"X-XSS-Protection", "X-XSS"},
-		{"Server", ""}, // 已单独输出
-		{"Set-Cookie", ""},
 	} {
-		if h.label == "" {
-			continue
-		}
 		if v := resp.Header.Get(h.k); v != "" {
-			val := v
-			if len(val) > 60 {
-				val = val[:60] + "..."
-			}
-			fmt.Fprintf(&b, "\n    %-11s %s", h.label+":", val)
+			res.Headers[h.label] = v
 		}
 	}
 	if hcfg.showBody && len(body) > 0 {
@@ -154,23 +139,90 @@ func httpProbe(rawURL string) string {
 		if len(snippet) > 200 {
 			snippet = snippet[:200]
 		}
-		fmt.Fprintf(&b, "\n    响应片段:   %s", strings.ReplaceAll(strings.TrimSpace(string(snippet)), "\n", " "))
+		res.BodySnippet = strings.ReplaceAll(strings.TrimSpace(string(snippet)), "\n", " ")
+	}
+	return res
+}
+
+func (r *httpProbeResult) fillPhase(dnsStart, dnsDone, tlsStart, tlsDone, connTime, reqStart, firstByte time.Time) {
+	if !dnsStart.IsZero() && !dnsDone.IsZero() {
+		r.DNSMs = ms(dnsDone.Sub(dnsStart))
+	}
+	if !tlsStart.IsZero() && !tlsDone.IsZero() {
+		r.TLSMs = ms(tlsDone.Sub(tlsStart))
+	}
+	if !connTime.IsZero() {
+		r.ConnMs = ms(connTime.Sub(reqStart))
+	}
+	if !firstByte.IsZero() {
+		r.TTFBms = ms(firstByte.Sub(reqStart))
+	}
+}
+
+// httpProbe 对 URL 做一次 HTTP 探测，返回多行摘要。
+func httpProbe(rawURL string) string {
+	res := probeHTTP(rawURL)
+	var b strings.Builder
+	fmt.Fprintf(&b, "  HTTP:\t%s", res.URL)
+	if res.Err != "" {
+		fmt.Fprintf(&b, "\n    错误:       %s", res.Err)
+		writePhaseTimes(&b, res)
+		return b.String()
+	}
+	fmt.Fprintf(&b, "\n    状态码:     %d %s", res.StatusCode, statusText(res.StatusCode))
+	fmt.Fprintf(&b, "\n    总耗时:     %.1f ms", res.TotalMs)
+	if res.TTFBms > 0 {
+		fmt.Fprintf(&b, "\n    TTFB:       %.1f ms", res.TTFBms)
+	}
+	if res.TLSMs > 0 {
+		fmt.Fprintf(&b, "\n    TLS握手:    %.1f ms", res.TLSMs)
+	}
+	if res.DNSMs > 0 {
+		fmt.Fprintf(&b, "\n    DNS解析:    %.1f ms", res.DNSMs)
+	}
+	if res.ConnMs > 0 {
+		fmt.Fprintf(&b, "\n    建立连接:   %.1f ms", res.ConnMs)
+	}
+	fmt.Fprintf(&b, "\n    响应大小:   %d 字节", res.Size)
+	if res.Server != "" {
+		fmt.Fprintf(&b, "\n    Server:     %s", res.Server)
+	}
+	if res.ContentType != "" {
+		fmt.Fprintf(&b, "\n    类型:       %s", res.ContentType)
+	}
+	if res.Location != "" && len(res.RedirectChain) == 0 {
+		fmt.Fprintf(&b, "\n    跳转到:     %s", res.Location)
+	}
+	if len(res.RedirectChain) > 0 {
+		fmt.Fprintf(&b, "\n    重定向(%d):  %s", len(res.RedirectChain), res.RedirectChain[len(res.RedirectChain)-1])
+	}
+	for _, label := range []string{"HSTS", "CSP", "X-Frame", "X-Content-Type", "X-XSS"} {
+		if v, ok := res.Headers[label]; ok && v != "" {
+			val := v
+			if len(val) > 60 {
+				val = val[:60] + "..."
+			}
+			fmt.Fprintf(&b, "\n    %-11s %s", label+":", val)
+		}
+	}
+	if res.BodySnippet != "" {
+		fmt.Fprintf(&b, "\n    响应片段:   %s", res.BodySnippet)
 	}
 	return b.String()
 }
 
 // writePhaseTimes 在请求失败时也输出已知的阶段耗时。
-func writePhaseTimes(b *strings.Builder, dnsStart, dnsDone, tlsStart, tlsDone, connTime, reqStart, firstByte time.Time, total time.Duration) {
-	if !dnsStart.IsZero() && !dnsDone.IsZero() {
-		fmt.Fprintf(b, "\n    DNS解析:    %.1f ms", float64(dnsDone.Sub(dnsStart).Microseconds())/1000)
+func writePhaseTimes(b *strings.Builder, res *httpProbeResult) {
+	if res.DNSMs > 0 {
+		fmt.Fprintf(b, "\n    DNS解析:    %.1f ms", res.DNSMs)
 	}
-	if !tlsStart.IsZero() && !tlsDone.IsZero() {
-		fmt.Fprintf(b, "\n    TLS握手:    %.1f ms", float64(tlsDone.Sub(tlsStart).Microseconds())/1000)
+	if res.TLSMs > 0 {
+		fmt.Fprintf(b, "\n    TLS握手:    %.1f ms", res.TLSMs)
 	}
-	if !firstByte.IsZero() {
-		fmt.Fprintf(b, "\n    TTFB:       %.1f ms", float64(firstByte.Sub(reqStart).Microseconds())/1000)
+	if res.TTFBms > 0 {
+		fmt.Fprintf(b, "\n    TTFB:       %.1f ms", res.TTFBms)
 	}
-	fmt.Fprintf(b, "\n    总耗时:     %.1f ms", float64(total.Microseconds())/1000)
+	fmt.Fprintf(b, "\n    总耗时:     %.1f ms", res.TotalMs)
 }
 
 // normalizeHTTPURL 补全协议头。

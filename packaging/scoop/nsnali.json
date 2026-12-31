@@ -1,0 +1,28 @@
+{
+  "version": "1.4.0",
+  "description": "Network diagnostic toolkit: DNS/geo + ping + trace + scan + TLS/BGP + report",
+  "homepage": "https://github.com/marsfans/nsnail",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/marsfans/nsnail/releases/download/v1.4.0/nsnali-v1.4.0-windows-amd64.exe#/nsnali.exe",
+      "hash": "REPLACE_WITH_WINDOWS_AMD64_SHA256"
+    },
+    "arm64": {
+      "url": "https://github.com/marsfans/nsnail/releases/download/v1.4.0/nsnali-v1.4.0-windows-arm64.exe#/nsnali.exe",
+      "hash": "REPLACE_WITH_WINDOWS_ARM64_SHA256"
+    }
+  },
+  "bin": "nsnali.exe",
+  "checkver": "github",
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/marsfans/nsnail/releases/download/v$version/nsnali-v$version-windows-amd64.exe#/nsnali.exe"
+      },
+      "arm64": {
+        "url": "https://github.com/marsfans/nsnail/releases/download/v$version/nsnali-v$version-windows-arm64.exe#/nsnali.exe"
+      }
+    }
+  }
+}

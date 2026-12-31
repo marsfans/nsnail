@@ -73,29 +73,7 @@ func runMTR(target string) {
 
 	targetHop := mcfg.maxHop
 	for round := 1; ; round++ {
-		for ttl := 1; ttl <= targetHop; ttl++ {
-			st := stats[ttl-1]
-			ip, rtts, reached := mtrProbeHop(conn, id, dst, ttl, mcfg.count, mcfg.timeout)
-			st.sent += mcfg.count
-			st.recv += len(rtts)
-			for _, r := range rtts {
-				st.sum += r
-				st.sumsq += r * r
-				if r < st.min {
-					st.min = r
-				}
-				if r > st.max {
-					st.max = r
-				}
-			}
-			if ip != "" {
-				st.seen[ip]++
-			}
-			if reached {
-				targetHop = ttl
-				st.reached = true
-			}
-		}
+		mtrRound(conn, id, dst, stats, &targetHop, mcfg.maxHop, mcfg.count, mcfg.timeout)
 		printMTR(stats, targetHop, round, target)
 		if mcfg.rounds > 0 && round >= mcfg.rounds {
 			break
@@ -110,6 +88,34 @@ func runMTR(target string) {
 	}
 	fmt.Println("\n--- 最终统计 ---")
 	printMTR(stats, targetHop, mcfg.rounds, target)
+}
+
+// mtrRound 执行一轮逐跳探测并累积统计（供 mtr 与 tui 共用）。
+func mtrRound(conn *icmp.PacketConn, id int, dst net.IP, stats []*mtrStat, targetHop *int, maxHop, count int, timeout time.Duration) {
+	for ttl := 1; ttl <= *targetHop; ttl++ {
+		st := stats[ttl-1]
+		ip, rtts, reached := mtrProbeHop(conn, id, dst, ttl, count, timeout)
+		st.sent += count
+		st.recv += len(rtts)
+		for _, r := range rtts {
+			st.sum += r
+			st.sumsq += r * r
+			if r < st.min {
+				st.min = r
+			}
+			if r > st.max {
+				st.max = r
+			}
+		}
+		if ip != "" {
+			st.seen[ip]++
+		}
+		if reached {
+			*targetHop = ttl
+			st.reached = true
+		}
+	}
+	_ = maxHop
 }
 
 // mtrProbeHop 对单跳发 count 个包并收集响应，返回该跳 IP、RTT 列表和是否到达目标。

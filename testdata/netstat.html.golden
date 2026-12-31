@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>网段归属地分布 - CIDR 114.114.114.0/24</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;margin:0;background:#f5f7fa;color:#1f2937}
+.wrap{max-width:920px;margin:0 auto;padding:32px 20px}
+h1{font-size:22px;margin:0 0 4px}
+.meta{color:#6b7280;font-size:13px;margin-bottom:20px}
+.cards{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+.card{flex:1 1 150px;background:#fff;border-radius:10px;padding:14px 16px;box-shadow:0 1px 3px rgba(0,0,0,.07)}
+.card .num{font-size:22px;font-weight:700;margin-top:4px}
+.card .lbl{font-size:12px;color:#6b7280}
+.panel{background:#fff;border-radius:10px;padding:18px 20px;box-shadow:0 1px 3px rgba(0,0,0,.07);margin-bottom:16px}
+.panel h2{font-size:15px;margin:0 0 14px}
+.row{display:flex;align-items:center;gap:10px;margin:7px 0;font-size:13px}
+.label{width:200px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.track{flex:1;height:14px;background:#eef2f7;border-radius:7px;overflow:hidden}
+.fill{height:100%;border-radius:7px}
+.val{width:110px;flex:none;text-align:right;color:#374151;font-variant-numeric:tabular-nums}
+.feature{background:#ecfdf5;border-left:4px solid #10b981;padding:12px 14px;border-radius:6px;font-size:13px;color:#065f46}
+.foot{color:#9ca3af;font-size:12px;margin-top:18px}
+</style></head><body><div class="wrap">
+<h1>网段归属地分布</h1><div class="meta">CIDR 114.114.114.0/24 · 生成于 2026-01-02 03:04:05</div>
+<div class="cards"><div class="card"><div class="lbl">采样 IP</div><div class="num">254</div></div><div class="card"><div class="lbl">未识别</div><div class="num">0 (0.0%)</div></div><div class="card"><div class="lbl">省/市</div><div class="num">2</div></div><div class="card"><div class="lbl">运营商</div><div class="num">2</div></div><div class="card"><div class="lbl">国家/地区</div><div class="num">1</div></div></div>
+<div class="panel"><h2>国家/地区分布</h2><div class="row"><div class="label" title="中国">中国</div><div class="track"><div class="fill" style="width:100.00%;background:#3b82f6"></div></div><div class="val">254 · 100.0%</div></div></div>
+<div class="panel"><h2>省市分布</h2><div class="row"><div class="label" title="江苏省/南京市">江苏省/南京市</div><div class="track"><div class="fill" style="width:78.74%;background:#10b981"></div></div><div class="val">200 · 78.7%</div></div><div class="row"><div class="label" title="广东省/广州市">广东省/广州市</div><div class="track"><div class="fill" style="width:21.26%;background:#10b981"></div></div><div class="val">54 · 21.3%</div></div></div>
+<div class="panel"><h2>运营商分布</h2><div class="row"><div class="label" title="电信">电信</div><div class="track"><div class="fill" style="width:78.74%;background:#f59e0b"></div></div><div class="val">200 · 78.7%</div></div><div class="row"><div class="label" title="联通">联通</div><div class="track"><div class="fill" style="width:21.26%;background:#f59e0b"></div></div><div class="val">54 · 21.3%</div></div></div>
+<div class="feature">跨 2 个运营商，典型 ISP 骨干网段</div>
+<div class="foot">由 nsnali 生成</div>
+</div></body></html>

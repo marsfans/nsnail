@@ -1,0 +1,6 @@
+TARGET       IP             PING       TCP        HTTP      CERT  STATUS
+example.com  93.184.216.34  12.3ms/0%  443/8.1ms  -         150d  OK
+1.1.1.1      1.1.1.1        -          443/2.0ms  404/30ms  -     WARN
+bad.invalid                 -          -          -         -     FAIL
+
+汇总: 共 3 个目标, OK=1, WARN=1, FAIL=1

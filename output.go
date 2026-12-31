@@ -106,8 +106,29 @@ type resultSet struct {
 
 var results resultSet
 
-// addRecord 追加一条记录。
+// jsonlOut 是 jsonl 模式下专用的输出流（此时人类可读文本已被改道 stderr）。
+var jsonlOut *os.File
+
+// structuredOutput 判断当前输出格式是否需要收集/输出结构化记录。
+func structuredOutput() bool {
+	switch ocfg.format {
+	case "json", "csv", "jsonl":
+		return true
+	}
+	return false
+}
+
+// addRecord 追加一条记录；jsonl 模式下立即写出一行，实现流式输出。
 func addRecord(r resultRecord) {
+	if ocfg.format == "jsonl" {
+		if jsonlOut == nil {
+			jsonlOut = os.Stdout
+		}
+		enc := json.NewEncoder(jsonlOut)
+		enc.SetEscapeHTML(false)
+		_ = enc.Encode(r)
+		return
+	}
 	results.Records = append(results.Records, r)
 }
 
@@ -182,7 +203,7 @@ func versionSuffix(v string) string {
 	return "/" + v
 }
 
-// outputResults 按配置输出结构化结果（text 模式什么都不做）。
+// outputResults 按配置输出结构化结果（text / jsonl 模式由调用点流式处理）。
 func outputResults() error {
 	switch ocfg.format {
 	case "json":

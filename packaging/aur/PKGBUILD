@@ -1,0 +1,22 @@
+# Maintainer: marsfans <https://github.com/marsfans>
+pkgname=nsnali-bin
+pkgver=1.4.0
+pkgrel=1
+pkgdesc="Network diagnostic toolkit: DNS/geo + ping + trace + scan + TLS/BGP + report"
+arch=('x86_64' 'aarch64')
+url="https://github.com/marsfans/nsnail"
+license=('MIT')
+provides=('nsnali')
+conflicts=('nsnali')
+options=('!strip')
+
+source_x86_64=("${url}/releases/download/v${pkgver}/nsnali-v${pkgver}-linux-amd64")
+source_aarch64=("${url}/releases/download/v${pkgver}/nsnali-v${pkgver}-linux-arm64")
+sha256sums_x86_64=('REPLACE_WITH_LINUX_AMD64_SHA256')
+sha256sums_aarch64=('REPLACE_WITH_LINUX_ARM64_SHA256')
+
+package() {
+  local _arch="amd64"
+  [ "${CARCH}" = "aarch64" ] && _arch="arm64"
+  install -Dm755 "${srcdir}/nsnali-v${pkgver}-linux-${_arch}" "${pkgdir}/usr/bin/nsnali"
+}
