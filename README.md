@@ -1,6 +1,6 @@
 # nsnali — nslookup + nali + ping + trace + mtr + tcping + ptr + asn + whois + cert + scan
 
-> 🚀 **v1.5 更新：第二档 + 第三档增强——`-report` 一键体检报告（Markdown/HTML）、`-batch`/`-watch` 批量与巡检告警、`-config`/`-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段分布可视化、单元测试与 golden 测试、Docker/Homebrew/Scoop/AUR 分发。**
+> 🚀 **v1.5 更新：第二档 + 第三档增强——`-report` 一键体检报告（Markdown/HTML）、`-batch`/`-watch` 批量与巡检告警、`-config`/`-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段分布可视化、单元测试与 golden 测试、Homebrew/Scoop/AUR 分发。**
 > 🚀 **v1.4 更新：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw` TCP/HTTP 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询。**
 > 🚀 **v1.1.0 更新：IP 库首次运行自动下载，jsDelivr CDN 加速，支持自建镜像，无需手动准备 xdb。**
 
@@ -473,7 +473,7 @@ sudo ./nsnali -tui -tui-count 3 -mtr-hop 10 223.5.5.5
 ### 测试与分发
 
 - 单元测试：`go test ./...`（`diagnostics_test.go` 含 RFC 9001 密钥派生向量、QUIC Initial 包结构、路由最长前缀匹配、vCard 解析、echo ID/Seq 解析；`golden_test.go` 对报告/批量表格/网段统计/HTML 做 golden 对比，`UPDATE_GOLDEN=1 go test` 可更新）。
-- 分发文件：`Dockerfile`（多阶段静态构建）、`Formula/nsnali.rb`（Homebrew）、`packaging/scoop/nsnali.json`（Scoop）、`packaging/aur/PKGBUILD`（Arch AUR）。
+- 分发文件：`Formula/nsnali.rb`（Homebrew）、`packaging/scoop/nsnali.json`（Scoop）、`packaging/aur/PKGBUILD`（Arch AUR）。
 - 发版后执行 `./scripts/update-packaging.sh 1.4.0 dist/SHA256SUMS` 自动回填版本号与各平台 SHA256。
 
 ## 安装
@@ -483,17 +483,13 @@ sudo ./nsnali -tui -tui-count 3 -mtr-hop 10 223.5.5.5
 # 2. 源码构建
 go build -trimpath -ldflags "-s -w" -o nsnali .
 
-# 3. Docker（需要 raw socket 时加 --cap-add=NET_RAW）
-docker build -t nsnali .
-docker run --rm --cap-add=NET_RAW nsnali -report example.com
-
-# 4. Homebrew（本地 formula）
+# 3. Homebrew（本地 formula）
 brew install --formula ./Formula/nsnali.rb
 
-# 5. Scoop（Windows）
+# 4. Scoop（Windows）
 scoop install ./packaging/scoop/nsnali.json
 
-# 6. Arch Linux（AUR 模板）
+# 5. Arch Linux（AUR 模板）
 cd packaging/aur && makepkg -si
 ```
 
@@ -528,7 +524,7 @@ Release 通过 GITHUB_TOKEN 调用 API 创建，无需额外配置。如需用 S
 可在仓库 Settings → Variables 设 `NSNALI_MIRROR`，编译时注入自建 IP 库镜像。
 
 ## 更新日志
-- v1.5.0：第二档 + 第三档增强——`-report` 一键体检（Markdown/HTML/JSON）、`-batch`/`-watch` 批量与巡检告警、`-config` 配置与 `-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段可视化；golden 测试、Dockerfile/Homebrew/Scoop/AUR 分发与 `scripts/update-packaging.sh`
+- v1.5.0：第二档 + 第三档增强——`-report` 一键体检（Markdown/HTML/JSON）、`-batch`/`-watch` 批量与巡检告警、`-config` 配置与 `-output jsonl`、`-tlsfp` TLS 能力矩阵、`-bgp` BGP 视角、`-geocheck` 多源归属地校验、`-tui` 实时路由面板、`-netstat-html` 网段可视化；golden 测试、Homebrew/Scoop/AUR 分发与 `scripts/update-packaging.sh`
 - v1.4.0：第一档增强——`-udp` UDP 探测、`-quic` QUIC/HTTP3 探测、`-paris` 多路径路由跟踪、`-bw`/`-bw-server` 吞吐测速、`-doh`/`-dot`/`-dnssec` 加密 DNS 与 DNSSEC 验证、`-route`/`-iface` 路由查看与出口绑定、`-rdap` 注册信息查询；新增单元测试（含 RFC 9001 密钥派生向量）
 - v1.3.0：第二档增强（`-netstat` 网段分布、`-fingerprint` 服务指纹、`-mtu` 路径 MTU、`-trace6` IPv6 跟踪、`-output json/csv`）与第一档增强（`-http`、`-san`、`-dns-compare`、`-asnpath`）
 - v1.2.0：完整网络工具集（`-ping`/`-trace`/`-mtr`/`-tcping`/`-ptr`/`-asn`/`-whois`/`-cert`/`-scan`）、18 平台 Release 构建矩阵、推送 tag 自动发布
