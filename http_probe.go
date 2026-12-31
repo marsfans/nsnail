@@ -49,8 +49,8 @@ func httpProbe(rawURL string) string {
 			}
 		},
 		TLSHandshakeStart: func() { tlsStart = time.Now() },
-		TLSHandshakeDone: func(tls.ConnectionState, error) { tlsDone = time.Now() },
-		GotConn: func(info httptrace.GotConnInfo) { connTime = time.Now() },
+		TLSHandshakeDone:  func(tls.ConnectionState, error) { tlsDone = time.Now() },
+		GotConn:           func(info httptrace.GotConnInfo) { connTime = time.Now() },
 		GotFirstResponseByte: func() {
 			if firstByte.IsZero() {
 				firstByte = time.Now()

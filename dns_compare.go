@@ -30,11 +30,11 @@ var dcmp dnsCompareConfig
 
 // dnsResult 单个 DNS 服务器的查询结果。
 type dnsResult struct {
-	Server  string
-	IPs     []string
-	RTT     time.Duration
-	Err     string
-	Rcode   string
+	Server string
+	IPs    []string
+	RTT    time.Duration
+	Err    string
+	Rcode  string
 }
 
 // dnsCompare 并发查询多个 DNS 服务器并对比结果，返回多行文本。

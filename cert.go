@@ -13,9 +13,9 @@ import (
 )
 
 type certConfig struct {
-	enabled bool
-	port    int
-	timeout time.Duration
+	enabled  bool
+	port     int
+	timeout  time.Duration
 	insecure bool
 }
 

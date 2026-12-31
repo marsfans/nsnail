@@ -268,7 +268,7 @@ func runScan(target string) string {
 		workers = 100
 	}
 	if workers > len(hosts)*len(ports) {
-		workers = len(hosts)*len(ports)
+		workers = len(hosts) * len(ports)
 	}
 	for i := 0; i < workers; i++ {
 		wg.Add(1)

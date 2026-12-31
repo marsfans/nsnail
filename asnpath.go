@@ -30,7 +30,7 @@ type asnHop struct {
 	RIR     string
 	Prefix  string
 	// 与上一跳相比是否换了 AS / 换了国家
-	ASChanged     bool
+	ASChanged      bool
 	CountryChanged bool
 }
 

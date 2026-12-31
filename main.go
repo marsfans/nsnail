@@ -18,6 +18,11 @@
 //	nsnali -san -san-resolve www.baidu.com                        // 证书 SAN 反查关联域名
 //	nsnali -dns-compare www.baidu.com                             // 多 DNS 服务器对比
 //	nsnali -asnpath 8.8.8.8                                      // ASN 路径分析（跨境/跨运营商）
+//	nsnali -netstat 114.114.114.0/24                            // IP 段归属地分布统计
+//	nsnali -fingerprint -fingerprint-ports 22,80,443 1.1.1.1    // 服务指纹识别
+//	nsnali -mtu 223.5.5.5                                       // 路径 MTU 探测
+//	nsnali -trace6 www.baidu.com                                // IPv6 路由跟踪
+//	nsnali -output json -t A www.baidu.com                      // 结构化输出（json/csv）
 //	dig www.qq.com | nsnali                                       // nali 模式：给文本里的 IP 加注释
 //	nsnali 8.8.8.8 240e::1                                        // 参数是 IP 时直接查归属地
 package main
@@ -85,12 +90,19 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 		}
 		for _, rr := range r.Answer {
 			var line string
+			rec := resultRecord{Domain: domain}
 			switch v := rr.(type) {
 			case *dns.CNAME:
-				line = fmt.Sprintf("CNAME:\t%s", strings.TrimSuffix(v.Target, "."))
+				target := strings.TrimSuffix(v.Target, ".")
+				line = fmt.Sprintf("CNAME:\t%s", target)
+				rec.Type = "CNAME"
+				rec.Value = target
 			case *dns.A:
 				ip := v.A.String()
 				line = fmt.Sprintf("Address: %s\t[%s]", ip, region(ip))
+				rec.Type = "A"
+				rec.Value = ip
+				rec.Region = region(ip)
 				if asnEnabled {
 					line = appendASN(line, ip)
 				}
@@ -112,9 +124,44 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 				if hcfg.enabled {
 					line = appendHTTP(line, domain)
 				}
+				if fpcfg.enabled {
+					if ports, err := parsePorts(fpcfg.ports); err == nil {
+						line = appendFingerprint(line, ip, ports)
+						for _, m := range fingerprintPorts(ip, ports) {
+							rec.Services = append(rec.Services, serviceInfo{
+								Port: m.Port, Service: m.Service, Version: m.Version, Detail: m.Detail,
+							})
+						}
+					}
+				}
+				if asnEnabled {
+					if info := lookupASN(ip); info != nil {
+						rec.ASN = "AS" + strings.TrimPrefix(info.AS, "AS")
+						rec.ASNName = info.Name
+					}
+				}
+				if ptrEnabled {
+					rec.PTR = reversePTR(ip)
+				}
+				if pcfg.enabled {
+					if r, err := pingIP(ip); err == nil {
+						rec.Ping = &pingInfo{
+							MinMs: ms(r.Min), AvgMs: ms(r.Avg), MaxMs: ms(r.Max),
+							Loss: r.Loss, Engine: r.Via,
+						}
+					}
+				}
+				if mtucfg.enabled {
+					if res := probeMTU(ip); res.Err == "" {
+						rec.MTU = &mtuInfo{MTU: res.Final, Payload: res.Payload}
+					}
+				}
 			case *dns.AAAA:
 				ip := v.AAAA.String()
 				line = fmt.Sprintf("Address: %s\t[%s]", ip, region(ip))
+				rec.Type = "AAAA"
+				rec.Value = ip
+				rec.Region = region(ip)
 				if asnEnabled {
 					line = appendASN(line, ip)
 				}
@@ -133,18 +180,32 @@ func lookup(c *dns.Client, domain, server string, types []uint16) {
 				if tcpcfg.enabled {
 					line = appendTCPing(line, ip)
 				}
+				if trace6Enabled {
+					line = appendTraceV6(line, ip)
+				}
 			case *dns.MX:
 				line = fmt.Sprintf("MX:\t%d %s", v.Preference, strings.TrimSuffix(v.Mx, "."))
+				rec.Type = "MX"
+				rec.Value = strings.TrimSuffix(v.Mx, ".")
 			case *dns.NS:
 				line = fmt.Sprintf("NS:\t%s", strings.TrimSuffix(v.Ns, "."))
+				rec.Type = "NS"
+				rec.Value = strings.TrimSuffix(v.Ns, ".")
 			case *dns.TXT:
 				line = fmt.Sprintf("TXT:\t%q", strings.Join(v.Txt, ""))
+				rec.Type = "TXT"
+				rec.Value = strings.Join(v.Txt, "")
 			default:
 				line = rr.String()
+				rec.Type = "OTHER"
+				rec.Value = rr.String()
 			}
 			if !seen[line] {
 				seen[line] = true
 				fmt.Println(line)
+			}
+			if ocfg.format == "json" || ocfg.format == "csv" {
+				addRecord(rec)
 			}
 		}
 	}
@@ -396,6 +457,18 @@ func main() {
 	dnsCompareTimeout := flag.Duration("dns-compare-timeout", 3*time.Second, "单次 DNS 对比查询超时")
 	doASNPath := flag.Bool("asnpath", false, "ASN 路径分析（逐跳运营商/跨境分析）")
 	asnPathHop := flag.Int("asnpath-hop", 20, "ASN 路径分析最大跳数")
+	doNetStat := flag.Bool("netstat", false, "IP 段归属地分布统计（省市/运营商占比）")
+	netStatMax := flag.Int("netstat-max", 4096, "网段统计最多采样 IP 数")
+	netStatTop := flag.Int("netstat-top", 10, "网段统计每类显示前 N 项")
+	doFingerprint := flag.Bool("fingerprint", false, "服务指纹识别（抓 banner 识别服务与版本）")
+	fpPorts := flag.String("fingerprint-ports", "22,80,443", "指纹识别端口，逗号/范围")
+	fpTimeout := flag.Duration("fingerprint-timeout", 3*time.Second, "指纹识别超时")
+	doMTU := flag.Bool("mtu", false, "路径 MTU 探测（DF 位试探）")
+	mtuMin := flag.Int("mtu-min", 576, "MTU 探测最小负载")
+	mtuMax := flag.Int("mtu-max", 1472, "MTU 探测最大负载")
+	mtuTimeout := flag.Duration("mtu-timeout", 2*time.Second, "MTU 探测单次超时")
+	doTrace6 := flag.Bool("trace6", false, "IPv6 路由跟踪")
+	outputFormat := flag.String("output", "text", "输出格式：text / json / csv")
 	flag.Parse()
 
 	pcfg = pingConfig{enabled: *doPing, count: *pingCount, timeout: *pingTimeout}
@@ -411,6 +484,11 @@ func main() {
 	sancfg = sanScanConfig{enabled: *doSAN, port: *sanPort, timeout: *sanTimeout, limit: *sanLimit, resolve: *sanResolve}
 	dcmp = dnsCompareConfig{enabled: *doDNSCompare, servers: splitAndTrim(*dnsCompareServers), timeout: *dnsCompareTimeout, qtype: dns.TypeA, repeat: 1, showWarn: true}
 	apcfg = asnPathConfig{enabled: *doASNPath, maxHop: *asnPathHop}
+	nscfg = netStatConfig{enabled: *doNetStat, maxHosts: *netStatMax, topN: *netStatTop}
+	fpcfg = fingerprintConfig{enabled: *doFingerprint, timeout: *fpTimeout, ports: *fpPorts}
+	mtucfg = mtuConfig{enabled: *doMTU, minSize: *mtuMin, maxSize: *mtuMax, timeout: *mtuTimeout}
+	trace6Enabled = *doTrace6
+	ocfg = outputConfig{format: strings.ToLower(strings.TrimSpace(*outputFormat))}
 
 	srcs := mirrorList(*mirror)
 	ensureDB(*v4db, "ip2region_v4.xdb", *update, srcs)
@@ -465,21 +543,15 @@ func main() {
 			fmt.Println(runScan(arg))
 			continue
 		}
-		// tcping 独立模式（目标是域名时内部解析 A 记录）
-		if tcpcfg.enabled && !pcfg.enabled && !tcfg.enabled {
-			runTCPingOnly(arg)
+		// netstat 独立模式（网段归属地分布统计）
+		if nscfg.enabled {
+			fmt.Println(netStat(arg))
 			fmt.Println()
 			continue
 		}
-		// whois 独立模式（对域名或 IP 查注册信息）
-		if whoisEnabled && !pcfg.enabled && !tcfg.enabled && !certcfg.enabled {
-			fmt.Println(appendWHOIS("", arg))
-			fmt.Println()
-			continue
-		}
-		// cert 独立模式（对域名/IP 检查证书）
-		if certcfg.enabled && !pcfg.enabled && !tcfg.enabled && !tcpcfg.enabled {
-			fmt.Println(certCheck(arg))
+		// mtu 独立模式（路径 MTU 探测）
+		if mtucfg.enabled {
+			fmt.Println(appendMTU("", arg))
 			fmt.Println()
 			continue
 		}
@@ -487,35 +559,91 @@ func main() {
 		// 多个功能组合时走下面的 lookup 主流程，由各功能自行追加结果。
 		soloCount := 0
 		for _, e := range []bool{pcfg.enabled, tcfg.enabled, tcpcfg.enabled, certcfg.enabled,
-			hcfg.enabled, sancfg.enabled, dcmp.enabled, apcfg.enabled} {
+			hcfg.enabled, sancfg.enabled, dcmp.enabled, apcfg.enabled, fpcfg.enabled, whoisEnabled} {
 			if e {
 				soloCount++
 			}
 		}
-		if soloCount == 1 {
+		// asn / ptr 属于附加信息而非独立探测模式，不计入 soloCount，
+		// 这样 "-ping -ptr -asn" 组合会走主流程，各字段都能填进结构化输出。
+		if soloCount == 1 && !asnEnabled && !ptrEnabled {
+			rec := resultRecord{Type: "PROBE", Value: arg, Region: region(arg)}
 			switch {
+			case pcfg.enabled: // ICMP 探测
+				fmt.Println(appendPing("", arg))
+				if r, err := pingIP(arg); err == nil {
+					rec.Type = "IP"
+					rec.Ping = &pingInfo{
+						MinMs: ms(r.Min), AvgMs: ms(r.Avg), MaxMs: ms(r.Max),
+						Loss: r.Loss, Engine: r.Via,
+					}
+				}
+			case tcfg.enabled: // 路由跟踪
+				fmt.Println(appendTrace("", arg))
+				rec.Type = "IP"
+			case tcpcfg.enabled: // TCP 端口测速
+				runTCPingOnly(arg)
+				rec.Type = "IP"
+			case certcfg.enabled: // HTTPS 证书检查
+				fmt.Println(certCheck(arg))
+				rec.Type = "IP"
+			case whoisEnabled: // WHOIS 注册信息
+				fmt.Println(appendWHOIS("", arg))
+				rec.Type = "WHOIS"
 			case hcfg.enabled: // HTTP/HTTPS 探测
 				fmt.Println(httpProbe(arg))
+				rec.Type = "HTTP"
 			case sancfg.enabled: // 证书 SAN 反查
 				fmt.Println(sanScan(arg))
+				rec.Type = "SAN"
 			case dcmp.enabled: // 多 DNS 对比
 				fmt.Println(dnsCompare(arg))
+				rec.Type = "DNS"
 			case apcfg.enabled: // ASN 路径分析
 				fmt.Println(appendASNPath("", arg))
+				rec.Type = "IP"
+			case fpcfg.enabled: // 服务指纹识别
+				ports, err := parsePorts(fpcfg.ports)
+				if err != nil {
+					fmt.Println("指纹识别端口错误: " + err.Error())
+				} else {
+					fmt.Println(appendFingerprint("", arg, ports))
+					rec.Type = "IP"
+					for _, m := range fingerprintPorts(arg, ports) {
+						rec.Services = append(rec.Services, serviceInfo{
+							Port: m.Port, Service: m.Service, Version: m.Version, Detail: m.Detail,
+						})
+					}
+				}
+			}
+			if ocfg.format == "json" || ocfg.format == "csv" {
+				addRecord(rec)
 			}
 			fmt.Println()
 			continue
 		}
 		if net.ParseIP(arg) != nil { // 参数本身是 IP，直接查归属地
 			line := fmt.Sprintf("%s\t[%s]", arg, region(arg))
+			rec := resultRecord{Type: "IP", Value: arg, Region: region(arg)}
 			if asnEnabled {
 				line = appendASN(line, arg)
+				if info := lookupASN(arg); info != nil {
+					rec.ASN = "AS" + strings.TrimPrefix(info.AS, "AS")
+					rec.ASNName = info.Name
+				}
 			}
 			if ptrEnabled {
 				line = appendPTR(line, arg)
+				rec.PTR = reversePTR(arg)
 			}
 			if pcfg.enabled {
 				line = appendPing(line, arg)
+				if r, err := pingIP(arg); err == nil {
+					rec.Ping = &pingInfo{
+						MinMs: ms(r.Min), AvgMs: ms(r.Avg), MaxMs: ms(r.Max),
+						Loss: r.Loss, Engine: r.Via,
+					}
+				}
 			}
 			if tcfg.enabled {
 				line = appendTrace(line, arg)
@@ -526,14 +654,42 @@ func main() {
 			if tcpcfg.enabled {
 				line = appendTCPing(line, arg)
 			}
+			if trace6Enabled {
+				line = appendTraceV6(line, arg)
+			}
+			if mtucfg.enabled {
+				line = appendMTU(line, arg)
+			}
 			if hcfg.enabled {
 				line = appendHTTP(line, arg)
 			}
+			if fpcfg.enabled {
+				if ports, err := parsePorts(fpcfg.ports); err == nil {
+					line = appendFingerprint(line, arg, ports)
+					for _, m := range fingerprintPorts(arg, ports) {
+						rec.Services = append(rec.Services, serviceInfo{
+							Port: m.Port, Service: m.Service, Version: m.Version, Detail: m.Detail,
+						})
+					}
+				}
+			}
+			if mtucfg.enabled {
+				if res := probeMTU(arg); res.Err == "" {
+					rec.MTU = &mtuInfo{MTU: res.Final, Payload: res.Payload}
+				}
+			}
 			fmt.Println(line)
+			if ocfg.format == "json" || ocfg.format == "csv" {
+				addRecord(rec)
+			}
 			fmt.Println()
 			continue
 		}
 		lookup(c, arg, srv, types)
 		fmt.Println()
+	}
+	// 结构化输出（-output json / csv）
+	if err := outputResults(); err != nil {
+		fmt.Fprintf(os.Stderr, "输出结构化结果失败: %v\n", err)
 	}
 }

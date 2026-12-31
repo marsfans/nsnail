@@ -20,11 +20,11 @@ type tcpingConfig struct {
 var tcpcfg tcpingConfig
 
 type tcpingStat struct {
-	sent    int
-	recv    int
-	rtts    []float64
-	target  string
-	port    int
+	sent   int
+	recv   int
+	rtts   []float64
+	target string
+	port   int
 }
 
 // appendTCPing 对目标（域名或 IP）做 TCP 连接测试，把结果追加到 line 后返回。

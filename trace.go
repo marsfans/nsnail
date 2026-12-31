@@ -29,10 +29,10 @@ var traceData = []byte("nsnalitrace")
 
 // traceHop 表示路由跟踪中的一个跳。
 type traceHop struct {
-	TTL    int
-	IP     net.IP
-	RTTs   []string // 每次探测的延迟文本，未响应为 "*ms"
-	Reached bool    // 是否到达终点
+	TTL     int
+	IP      net.IP
+	RTTs    []string // 每次探测的延迟文本，未响应为 "*ms"
+	Reached bool     // 是否到达终点
 }
 
 // traceHops 执行路由跟踪，逐跳返回结果（供 trace 输出与 ASN 路径分析共用）。

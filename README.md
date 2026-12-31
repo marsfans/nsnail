@@ -43,6 +43,11 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
     ./nsnali -san -san-resolve www.baidu.com # 证书 SAN 反查关联域名
     ./nsnali -dns-compare www.baidu.com      # 多 DNS 服务器对比
     ./nsnali -asnpath 8.8.8.8                # ASN 路径分析（跨境/跨运营商）
+    ./nsnali -netstat 114.114.114.0/24      # IP 段归属地分布统计
+    ./nsnali -fingerprint -fingerprint-ports 22,80,443 1.1.1.1  # 服务指纹识别
+    ./nsnali -mtu 223.5.5.5                 # 路径 MTU 探测
+    ./nsnali -trace6 www.baidu.com          # IPv6 路由跟踪
+    ./nsnali -t A -output json www.baidu.com  # 结构化输出（json/csv）
     ./nsnali -scan -scan-ports 22,80,443 1.1.1.1       # 单 IP 端口扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.0/24   # CIDR 段扫描
     ./nsnali -scan -scan-ports 80,443 192.168.1.1-100  # IP 范围扫描
@@ -199,6 +204,58 @@ jsDelivr 单文件限 20MB，v6 库约 37MB 会被拒，自动回退 GitHub。
 
 输出逐跳的 AS 号与组织名，跨运营商的跳标记 `*`，并汇总途经地区、末端 AS。这是纯归属地做不到的——归属地说明"在哪"，ASN 路径说明"怎么过去的"。参数：`-asnpath-hop`（默认 20）。
 
+## 第二档增强功能
+
+### IP 段归属地分布统计（`-netstat`）
+
+对一个网段做"地理画像"——单看一个 IP 只知道在哪，看一个 /16 的分布就能知道这个网段是集中在某地还是全球分散（CDN 特征）。
+
+```bash
+./nsnali -netstat 114.114.114.0/24          # 统计网段分布
+./nsnali -netstat -netstat-max 1024 AS13335 # 也支持 ASN
+```
+
+输出国家、省市、运营商三级分布（数量 + 占比），并自动判断特征（跨 N 国 = CDN/Anycast，跨 N 运营商 = ISP 骨干网段）。参数：`-netstat-max`（默认 4096）、`-netstat-top`（默认 10）。
+
+### 服务指纹识别（`-fingerprint`）
+
+连上开放端口后抓 banner，识别具体服务与版本——端口扫描告诉你"80 开着"，指纹识别告诉你"这是 nginx/1.24.0"。
+
+```bash
+./nsnali -fingerprint -fingerprint-ports 22,80,443 1.1.1.1
+```
+
+内置 SSH / FTP / SMTP / POP3 / IMAP / MySQL / Redis / PostgreSQL / MongoDB / Memcached / HTTP / Elasticsearch 等指纹规则。参数：`-fingerprint-ports`、`-fingerprint-timeout`（默认 3s）。
+
+### 路径 MTU 探测（`-mtu`）
+
+发送带 DF 标志的大包，二分查找路径上不会触发分片的最大报文大小。用于排查 VPN/隧道环境下大包被丢、PMTU 黑洞导致的传输卡顿。
+
+```bash
+./nsnali -mtu 223.5.5.5
+```
+
+实现上调用系统 ping 的 DF 模式（Linux `-M do` / BSD 系 `-D`），并解析 `message too long, mtu=N` 提示加速收敛。参数：`-mtu-min`（默认 576）、`-mtu-max`（默认 1472）、`-mtu-timeout`。
+
+### IPv6 路由跟踪（`-trace6`）
+
+用 ICMPv6 的 Hop Limit 机制做 IPv6 路由跟踪，与 IPv4 版对称。
+
+```bash
+./nsnali -trace6 www.baidu.com
+```
+
+### 结构化输出（`-output json|csv`）
+
+把解析与探测结果以机器可读格式输出，便于接入其它系统做批量分析与长期监控。
+
+```bash
+./nsnali -t A -ping -ptr -asn -output json 8.8.8.8
+./nsnali -t A,CNAME -output csv www.baidu.com > result.csv
+```
+
+JSON 为数组（每条记录一个对象），字段包含 domain / type / value / region / asn / ptr / ping / tcping / services / http / mtu 等；CSV 带固定表头，可直接导入 Excel 或数据库。
+
 ## 发布
 **打 tag 即自动发布**：推送 `v*` 版本的 tag 会自动触发 Release，编译并发布到同名 Release，说明自动取上一个 tag 以来的提交。
 
@@ -228,6 +285,7 @@ Release 通过 GITHUB_TOKEN 调用 API 创建，无需额外配置。如需用 S
 可在仓库 Settings → Variables 设 `NSNALI_MIRROR`，编译时注入自建 IP 库镜像。
 
 ## 更新日志
+- v1.9.0：第二档增强——`-netstat` 网段归属地分布统计、`-fingerprint` 服务指纹识别、`-mtu` 路径 MTU 探测、`-trace6` IPv6 路由跟踪、`-output json/csv` 结构化输出
 - v1.8.0：第一档增强——`-http` HTTP 探测、`-san` 证书 SAN 反查、`-dns-compare` 多 DNS 对比、`-asnpath` ASN 路径分析
 - v1.7.0：Release 扩展至 18 个构建目标（新增 Unix/BSD 与龙芯 loong64、RISC-V riscv64）
 - v1.6.0：集成第三档 `-scan` 端口扫描，支持单 IP / CIDR / IP 范围 / ASN 四种目标，并发扫描与归属地标注
